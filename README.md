@@ -4,6 +4,9 @@ A value-investing agent that runs once a day after the US close and manages a Ro
 account. **It places real orders** when run with `--execute --yes-live`; without those flags
 every run is a dry run.
 
+It was built on and runs on [Omarchy](https://omarchy.org) (Arch Linux). Nothing in it is
+Omarchy-specific, so it should run on any Linux distro with systemd.
+
 ## How it works
 
 **Strategy.** Each day it screens the Finviz universe and ranks the top 100 by the Magic
@@ -45,7 +48,7 @@ run's payloads, plan, results and log are kept in `~/stock_agent_runs/<date>/`.
 ## Install
 
 Requirements:
-- Linux with systemd.
+- Linux with systemd (built on Omarchy; any distro should work).
 - Python 3.12+ (standard library only, nothing to `pip install`).
 - The Claude Code CLI, signed in, with the Robinhood connector enabled.
 
@@ -75,8 +78,10 @@ python3 agent_daily.py --account <ACCOUNT>                       # plans, places
 python3 agent_daily.py --account <ACCOUNT> --execute --yes-live  # places real orders
 ```
 
-**Scheduling** uses system units in `/etc/systemd/system`, each running as your user with
-`EnvironmentFile=` pointing at `.env`:
+**Scheduling** uses the systemd units in `systemd/system/`. Each runs as a normal user and
+reads `.env` through `EnvironmentFile=`. They are written for user `marc` with the repo in
+`~/ClaudeProjects/stock_agent`, so change `User=`, `Group=` and the `/home/marc` paths to
+match your machine.
 
 | Unit | Runs | Command |
 |---|---|---|
@@ -84,6 +89,12 @@ python3 agent_daily.py --account <ACCOUNT> --execute --yes-live  # places real o
 | `stock-agent-authcheck.timer` / `.service` | each morning | `python3 agent_authcheck.py --account <ACCOUNT> --notify` (sends Telegram if Robinhood can't be reached) |
 | `stock-agent-web.service` | always | `python3 web_serve.py --dir ~/stock_agent_runs/web --port 8080` |
 
-Enable them with `sudo systemctl enable --now stock-agent.timer stock-agent-authcheck.timer stock-agent-web.service`.
+Install and enable them:
+
+```bash
+sudo cp systemd/system/stock-agent* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now stock-agent.timer stock-agent-authcheck.timer stock-agent-web.service
+```
 
 **Updating:** `cd ~/ClaudeProjects/stock_agent && git pull`. The next run uses the new code.

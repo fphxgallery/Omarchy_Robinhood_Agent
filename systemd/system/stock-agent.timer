@@ -1,0 +1,15 @@
+[Unit]
+Description=RH Agent: daily run after the US close on weekdays
+Documentation=https://github.com/fphxgallery/Omarchy_Robinhood_Agent
+
+[Timer]
+# New York time, not the host's (AgentOS runs America/Phoenix, which has no DST). 17:30
+# misses the rush on the broker connector just after the close (moved from 16:45 on
+# 2026-10-20). A missed firing runs on resume; the planner's staleness check decides.
+OnCalendar=Mon..Fri 17:30 America/New_York
+Persistent=true
+RandomizedDelaySec=120
+Unit=stock-agent.service
+
+[Install]
+WantedBy=timers.target

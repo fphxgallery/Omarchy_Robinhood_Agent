@@ -1,0 +1,89 @@
+# Robinhood Agent
+
+A value-investing agent that runs once a day after the US close and manages a Robinhood
+account. **It places real orders** when run with `--execute --yes-live`; without those flags
+every run is a dry run.
+
+## How it works
+
+**Strategy.** Each day it screens the Finviz universe and ranks the top 100 by the Magic
+Formula (return on capital and earnings yield).
+
+- **Fair value:** the lower of trailing and forward EPS × 12.5. It buys only 25% or more
+  below that.
+- **Exits:** a sell order at fair value. It is raised at once when fair value rises, and
+  lowered only after fair value has stayed 3%+ lower for 3 snapshots.
+- **Sizing:** equal weight across 25 slots, at most 4 per sector and 1 per industry, with
+  limits on emerging markets.
+- **Holds and exits:** it holds off buying a name that just reported until Finviz posts
+  the report, and flags a 10%+ cut to forward estimates or a broken quality gate. A cash
+  deal in `deals.json` triggers an exit.
+
+**The daily run** (`agent_daily.py`) is a chain. Each step must succeed before the next
+one runs:
+
+| Step | File | What it does |
+|---|---|---|
+| capture | `agent_capture.py` | Saves today's Finviz screen to `~/stock_agent_snapshots` |
+| fetch | `agent_fetch.py` | Reads positions, orders and quotes from Robinhood (read-only tools) |
+| decide | `agent_value.py` | Builds the plan offline from those files: buys, exits, cancels |
+| execute | `agent_execute.py` | Checks the plan and places its orders |
+| reconcile | `portfolio_reconcile.py` | Refetches and updates `state_value.json` (cost basis, exits) |
+| news, filings, insider | `agent_news.py`, `agent_filings.py`, `agent_insider.py` | Report-only flags; they never block a trade |
+| analyst | `agent_analyst.py` | Claude, run with **no tools**, reads the day's brief and writes a briefing with questions for the owner |
+| report, notify | `agent_web.py`, `agent_notify.py` | Builds the web pages and sends a Telegram summary |
+
+Robinhood is reached through the Claude Code CLI's Robinhood connector (`claude -p`). Each
+run's payloads, plan, results and log are kept in `~/stock_agent_runs/<date>/`.
+
+**Safety:**
+- The run skips NYSE holidays (a hand-kept list in `agent_daily.py`; extend it each
+  January).
+- It refuses to plan on stale data.
+- It does nothing while a `HALT` file exists in the repo.
+
+## Install
+
+Requirements:
+- Linux with systemd.
+- Python 3.12+ (standard library only, nothing to `pip install`).
+- The Claude Code CLI, signed in, with the Robinhood connector enabled.
+
+```bash
+git clone https://github.com/fphxgallery/Omarchy_Robinhood_Agent.git ~/ClaudeProjects/stock_agent
+cd ~/ClaudeProjects/stock_agent
+mkdir -p ~/stock_agent_runs/web ~/stock_agent_snapshots
+python3 -m unittest discover        # all tests should pass
+```
+
+Create `.env` in the repo (it is gitignored):
+
+```
+TELEGRAM_BOT_TOKEN=          # bot that sends the daily summary
+TELEGRAM_CHAT_ID=
+AGENT_ANALYST_OAUTH_TOKEN=   # from `claude setup-token`; used only by the analyst
+SEC_USER_AGENT=              # "name contact" string that SEC EDGAR requires
+RH_ACCOUNT=                  # Robinhood account number; the systemd units pass it as --account
+AGENT_REPORT_URL=            # web page link in Telegram messages, e.g. http://<host>:8080
+```
+
+Try a dry run, then a live one:
+
+```bash
+set -a && . ./.env && set +a
+python3 agent_daily.py --account <ACCOUNT>                       # plans, places nothing
+python3 agent_daily.py --account <ACCOUNT> --execute --yes-live  # places real orders
+```
+
+**Scheduling** uses system units in `/etc/systemd/system`, each running as your user with
+`EnvironmentFile=` pointing at `.env`:
+
+| Unit | Runs | Command |
+|---|---|---|
+| `stock-agent.timer` / `.service` | Mon–Fri 17:30 New York | `python3 agent_daily.py --account <ACCOUNT> --execute --yes-live` |
+| `stock-agent-authcheck.timer` / `.service` | each morning | `python3 agent_authcheck.py --account <ACCOUNT> --notify` (sends Telegram if Robinhood can't be reached) |
+| `stock-agent-web.service` | always | `python3 web_serve.py --dir ~/stock_agent_runs/web --port 8080` |
+
+Enable them with `sudo systemctl enable --now stock-agent.timer stock-agent-authcheck.timer stock-agent-web.service`.
+
+**Updating:** `cd ~/ClaudeProjects/stock_agent && git pull`. The next run uses the new code.

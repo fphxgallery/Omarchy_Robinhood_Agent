@@ -1,0 +1,23 @@
+[Unit]
+Description=RH Agent: morning check that Claude can still reach Robinhood
+Documentation=https://github.com/fphxgallery/Omarchy_Robinhood_Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=marc
+Group=marc
+WorkingDirectory=/home/marc/ClaudeProjects/stock_agent
+Environment=HOME=/home/marc
+Environment=PATH=/home/marc/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/home/marc/ClaudeProjects/stock_agent/.env
+# Read-only: get_accounts and nothing else. A failure sends one Telegram message.
+ExecStart=/usr/bin/python3 agent_authcheck.py --account ${RH_ACCOUNT} --notify
+TimeoutStartSec=600
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+# web/auth.json: the result, which turns the web pages' mode pill red on a failure
+ReadWritePaths=/home/marc/.claude /home/marc/stock_agent_runs/web
+NoNewPrivileges=true

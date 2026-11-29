@@ -1,0 +1,14 @@
+[Unit]
+Description=RH Agent: check Claude's Robinhood sign-in each weekday morning
+Documentation=https://github.com/fphxgallery/Omarchy_Robinhood_Agent
+
+[Timer]
+# 10:00 New York leaves most of the day to fix a lapsed sign-in before the 17:30 run.
+# The script itself skips market holidays.
+OnCalendar=Mon..Fri 10:00 America/New_York
+Persistent=true
+RandomizedDelaySec=120
+Unit=stock-agent-authcheck.service
+
+[Install]
+WantedBy=timers.target

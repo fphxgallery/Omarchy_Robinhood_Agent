@@ -1,0 +1,25 @@
+[Unit]
+Description=RH Agent: daily value-book run (LIVE: places orders)
+Documentation=https://github.com/fphxgallery/Omarchy_Robinhood_Agent
+After=network-online.target
+Wants=network-online.target
+
+# A SYSTEM unit since 2026-10-25, running as marc. As a user unit it lived inside marc's
+# systemd session, and a desktop logout at 00:13 that day stopped the session -- and every
+# timer in it -- until the next login. A system unit does not depend on any login.
+[Service]
+Type=oneshot
+User=marc
+Group=marc
+WorkingDirectory=/home/marc/ClaudeProjects/stock_agent
+Environment=HOME=/home/marc
+Environment=PATH=/home/marc/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/home/marc/ClaudeProjects/stock_agent/.env
+# LIVE, as the user unit was since 2026-10-06: --execute --yes-live place real orders.
+ExecStart=/usr/bin/python3 agent_daily.py --account ${RH_ACCOUNT} --execute --yes-live
+TimeoutStartSec=1800
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/marc/ClaudeProjects/stock_agent /home/marc/stock_agent_runs /home/marc/stock_agent_snapshots /home/marc/.claude
+NoNewPrivileges=true

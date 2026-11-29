@@ -1,0 +1,27 @@
+# The repo is universe_source.py and universe_screen.py. Everything below is run output or
+# live account state that predates the 2026-09-01 reduction and is deliberately NOT tracked.
+#
+# state_value.json is the one that matters: it holds cost basis, per-position provenance
+# (user_directed vs value_screener) and the working PAA exit order, none of which is in git
+# and none of which Robinhood reports back. It was kept on purpose when the code was removed.
+state.json
+state_*.json
+state_*.json.bak-*
+reports/
+logs/
+backtests/
+.DS_Store
+.obsidian/
+
+# The watchlist is live state, like state_value.json. Not tracked.
+watchlist.json
+watchlist.json.tmp
+watchlist.json.bak-*
+
+# Local secrets. Never tracked.
+.env
+
+# Cash deals the owner enters for the planner. Live state, not tracked.
+deals.json
+
+__pycache__/

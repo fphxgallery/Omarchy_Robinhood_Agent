@@ -20,6 +20,15 @@ what an amendment changed without asking the owner (DDI's 12-02 amendment change
 and the owner had to look). The extraction is a pattern match, not a reading: a fact it
 misses is absent, not false.
 
+RED FLAGS (2026-12-02, report-only). The same feed lists the filings that say a company may
+be cheap for a reason: a late annual or quarterly report (NT 10-K, NT 10-Q, NT 20-F), and 8-K
+items for a restatement (4.02), an auditor change (4.01), a delisting or listing-rule notice
+(3.01) or bankruptcy (1.03), plus an exchange delisting (25-NSE). The last 90 days of those
+are kept for the plan's names -- holdings, pending buys and today's new buys -- and shown in
+Telegram, the report and the analyst's briefing. No rule reads them; a backtest decides
+whether one should. The quality gates already screen out most troubled companies, so hits
+should be rare.
+
 WHAT IT CANNOT TELL. EDGAR lists a filing under every company named on it, so a holding
 that is the BIDDER shows the same forms as one that is the target. Nor does it read the
 offer price or whether the deal is cash. Both are the owner's to read before a deals.json
@@ -41,6 +50,7 @@ import urllib.error
 import urllib.request
 
 LEDGER = "filings.json"
+FLAGS = "red_flags.json"        # rewritten each run: the plan's names with a red-flag filing
 TICKERS_CACHE = "sec_tickers.json"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK%010d.json"
@@ -48,6 +58,7 @@ ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/%d/%s/"
 TICKERS_MAX_AGE_DAYS = 7
 KEEP_DAYS = 120                 # the ledger forgets filings older than this
 RECENT_DAYS = 45                # a filing is shown and alerted on for this long
+RED_FLAG_DAYS = 90              # a red-flag filing counts for this long
 REQUEST_DELAY_S = 0.25          # the SEC's ceiling is 10 requests a second
 MAX_READS_PER_RUN = 12          # filings opened per run; the rest wait for the next run
 MAX_DOCS_PER_FILING = 4         # the main document and up to three exhibits
@@ -71,6 +82,22 @@ DEAL_FORMS = {
     "DEFM14A": "definitive merger proxy",
     "PREM14C": "preliminary merger information statement",
     "DEFM14C": "definitive merger information statement",
+}
+
+
+RED_FLAG_FORMS = {
+    "NT 10-K": "late annual report",
+    "NT 10-K/A": "late annual report",
+    "NT 10-Q": "late quarterly report",
+    "NT 10-Q/A": "late quarterly report",
+    "NT 20-F": "late annual report",
+    "25-NSE": "exchange delisting",
+}
+RED_FLAG_ITEMS = {              # 8-K items
+    "1.03": "bankruptcy or receivership",
+    "3.01": "delisting or listing-rule notice",
+    "4.01": "auditor change",
+    "4.02": "restatement: past financials not to be relied on",
 }
 
 
@@ -271,6 +298,53 @@ def deal_filings(submissions: dict, since: str) -> list:
     return sorted(out, key=lambda f: (f["date"], f["form"]), reverse=True)
 
 
+def red_flag_filings(submissions: dict, since: str) -> list:
+    """Red-flag filings on or after `since`, newest first, each with what it means."""
+    rec = ((submissions or {}).get("filings") or {}).get("recent") or {}
+    items = rec.get("items") or []
+    out = []
+    for i, (form, day, acc) in enumerate(zip(rec.get("form") or [], rec.get("filingDate") or [],
+                                             rec.get("accessionNumber") or [])):
+        if day < since:
+            continue
+        if form in RED_FLAG_FORMS:
+            out.append({"form": form, "date": day, "accession": acc,
+                        "flag": RED_FLAG_FORMS[form]})
+        elif form in ("8-K", "8-K/A"):
+            its = [x.strip() for x in str(items[i] if i < len(items) else "").split(",")]
+            hits = [x for x in its if x in RED_FLAG_ITEMS]
+            if hits:
+                out.append({"form": form, "date": day, "accession": acc, "items": hits,
+                            "flag": "; ".join(RED_FLAG_ITEMS[x] for x in hits)})
+    return sorted(out, key=lambda f: (f["date"], f["form"]), reverse=True)
+
+
+def write_flags(path: str, flags: dict, today: str) -> None:
+    _write(path, {"date": today, "days": RED_FLAG_DAYS, "flags": flags})
+
+
+def load_flags(snapshot_dir: str, today: str) -> dict:
+    """{ticker: [red-flag filing]} written by today's run; {} when today's run wrote none."""
+    d = _read(os.path.join(snapshot_dir, FLAGS)) or {}
+    return d.get("flags") or {} if d.get("date") == today else {}
+
+
+def flag_text(ticker: str, fs: list, new_buy: bool = False) -> str:
+    what = "; ".join("%s %s (%s)" % ("8-K item " + ", ".join(f["items"]) if f.get("items")
+                                     else f["form"], f["date"][5:], f["flag"]) for f in fs[:3])
+    return ("%s: red-flag SEC filing -- %s. Report-only%s." % (
+        ticker, what, "; a look before the buy fills" if new_buy else ""))
+
+
+def flag_lines(flags: dict, plan: dict) -> list:
+    """One line per plan name with a red-flag filing, today's new buys first."""
+    new = {i["ticker"] for i in plan.get("items") or []
+           if i.get("action") == "place_buy" and i.get("new_position")}
+    new |= {o["ticker"] for o in plan.get("open_buys") or [] if not o.get("held")}
+    names = sorted(flags, key=lambda t: (t not in new, t))
+    return [flag_text(t, flags[t], t in new) for t in names if flags[t]]
+
+
 def load_ledger(path: str) -> dict:
     led = _read(path)
     return led if isinstance(led, dict) else {}
@@ -343,7 +417,10 @@ def stale_text(ticker: str, why: str) -> str:
 
 
 def collect(tickers: list, ciks: dict, since: str, *, fetch=fetch_json,
-            delay: float = REQUEST_DELAY_S, log=print) -> dict:
+            delay: float = REQUEST_DELAY_S, log=print, flags: dict = None,
+            flags_since: str = None) -> dict:
+    """{ticker: [deal filing]}; also fills `flags` with red-flag filings since `flags_since`,
+    read from the same feed."""
     found = {}
     for i, t in enumerate(tickers):
         cik = ciks.get(t.upper())
@@ -352,10 +429,15 @@ def collect(tickers: list, ciks: dict, since: str, *, fetch=fetch_json,
         if i:
             time.sleep(delay)
         try:
-            fs = deal_filings(fetch(SUBMISSIONS_URL % cik), since)
+            subs = fetch(SUBMISSIONS_URL % cik)
+            fs = deal_filings(subs, since)
         except (urllib.error.URLError, OSError, ValueError) as e:
             log("filings: %s skipped (%s)" % (t, e))
             continue
+        if flags is not None:
+            rf = red_flag_filings(subs, flags_since or since)
+            if rf:
+                flags[t] = rf
         if fs:
             found[t] = [dict(f, cik=cik) for f in fs]
     return found
@@ -378,15 +460,21 @@ def main(argv=None) -> int:
             print("filings: no SEC ticker map (EDGAR refused or unreachable; set "
                   "SEC_USER_AGENT in .env); nothing checked", file=sys.stderr)
             return 0
-        found = collect(tickers, ciks, since)
+        flags = {}
+        flags_since = (datetime.date.fromisoformat(today)
+                       - datetime.timedelta(days=RED_FLAG_DAYS)).isoformat()
+        found = collect(tickers, ciks, since, flags=flags, flags_since=flags_since)
+        write_flags(os.path.join(a.snapshot_dir, FLAGS), flags, today)
+        for line in flag_lines(flags, plan):
+            print(line)
         path = os.path.join(a.snapshot_dir, LEDGER)
         led = update_ledger(path, found, today)
         if read_new(led, today=today):
             _write(path, led)
         for t, fs in alerts(led, tickers, load_deals(), today):
             print(alert_text(t, fs))
-        print("filings: %d names checked, %d with a recent deal filing"
-              % (len(tickers), len(found)))
+        print("filings: %d names checked, %d with a recent deal filing, %d with a red flag"
+              % (len(tickers), len(found), len(flags)))
     except Exception as e:                  # noqa: BLE001 -- advisory; never fail the run
         print("filings: skipped (%s)" % e, file=sys.stderr)
     return 0

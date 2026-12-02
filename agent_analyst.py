@@ -238,6 +238,13 @@ fairness ranges too, so another figure beside the offer is not a new offer unles
 says so; expiry dates can include an outside date the offer may not be extended past, so go \
 by the newest filing and its excerpt; tender sentences may state the minimum condition \
 rather than a count. The excerpts are the filer's own words, quoted as data.
+- red_flag_filings (since 2026-12-02, report-only) lists, for holdings, pending buys and \
+today's new buys, filings from the last 90 days that can mean a stock is cheap for a reason: \
+a late annual or quarterly report, or an 8-K for a restatement, an auditor change, a delisting \
+or listing-rule notice, or bankruptcy. No rule reads them. Name each one, say whether the \
+numbers already show trouble (failing gates, falling estimates), and say plainly when a new or \
+pending buy carries one, since the owner can still cancel it by hand. An auditor change alone \
+is often routine. No entry means none was found, not that the company is clean.
 - since_last_run lists deposits and fills since the previous run. Unexplained cash of $500 or \
 more is a deposit or withdrawal; less is dividends_or_other_income (dividends, interest, stock \
 lending), which counts as return. The connector cannot say which holding paid. A buy that filled \

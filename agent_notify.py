@@ -124,7 +124,7 @@ def _auth_hint(run_dir: str) -> str:
 def summarize(plan: dict, *, mode: str = "dry run", failed_step: str = None,
               run_dir: str = None, perf: dict = None, closed: list = None,
               history: list = None, trades: list = None, tags: dict = None,
-              news: dict = None, deal_alerts: list = None) -> str:
+              news: dict = None, deal_alerts: list = None, filing_flags: list = None) -> str:
     """One message: what the agent did, what it refused, and what wants a human.
 
     Ordered by what a reader needs first. A failed step comes before everything because the
@@ -243,6 +243,9 @@ def summarize(plan: dict, *, mode: str = "dry run", failed_step: str = None,
     if deal_alerts:
         L.append("<b>Deals</b>")
         L += ["  " + _esc(s) for s in deal_alerts]
+    if filing_flags:
+        L.append("<b>Filings</b>")
+        L += ["  " + _esc(s) for s in filing_flags]
     lines = news_lines(plan, news or {})
     if lines:
         L.append("<b>News</b>")
@@ -322,6 +325,15 @@ def _deal_alerts(plan: dict, snapshot_dir: str) -> list:
         return ([af.alert_text(t, fs) for t, fs in
                  af.alerts(led, agent_news.tickers_from_plan(plan), deals, day)]
                 + [af.stale_text(t, why) for t, why in af.stale_deals(deals, plan, day)])
+    except Exception:                       # noqa: BLE001
+        return []
+
+
+def _filing_flags(plan: dict, snapshot_dir: str) -> list:
+    """One line per plan name with a red-flag SEC filing (report-only, 2026-12-02)."""
+    try:
+        import agent_filings as af
+        return af.flag_lines(af.load_flags(snapshot_dir, plan.get("generated_for") or ""), plan)
     except Exception:                       # noqa: BLE001
         return []
 
@@ -441,7 +453,8 @@ def main(argv=None) -> int:
     text = summarize(plan, mode=a.mode, failed_step=a.failed_step, run_dir=a.run_dir,
                      perf=perf, closed=closed, history=history, trades=trades,
                      tags=_tags(plan, a.snapshot_dir), news=_news(plan, a.snapshot_dir),
-                     deal_alerts=_deal_alerts(plan, a.snapshot_dir))
+                     deal_alerts=_deal_alerts(plan, a.snapshot_dir),
+                     filing_flags=_filing_flags(plan, a.snapshot_dir))
     if a.print_only:
         print(text)
         return 0

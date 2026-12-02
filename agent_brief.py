@@ -70,6 +70,11 @@ def filing_for_brief(f: dict, day: str) -> dict:
     return out
 
 
+def af_red_days() -> int:
+    import agent_filings as af
+    return af.RED_FLAG_DAYS
+
+
 def rules() -> dict:
     """The agent's rules, read from the constants that enforce them."""
     return {
@@ -163,6 +168,11 @@ def rules() -> dict:
                         "names, each with what its text says (expiry, price, tendered, "
                         "extension, matched by pattern) and a recent excerpt; the owner "
                         "enters cash offers in deals.json",
+        "red_flag_filings": "report-only: the plan's names with a filing in the last %d days "
+                            "that can mean cheap for a reason -- a late annual or quarterly "
+                            "report, or an 8-K for a restatement, an auditor change, a delisting "
+                            "notice or bankruptcy; no rule reads them (since 2026-12-02)"
+                            % af_red_days(),
     }
 
 
@@ -582,6 +592,8 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                                  **({"deal_list": deals[t]} if isinstance(deals.get(t), dict)
                                     else {}))
                          for t in names if af.recent(filings_led, t, day)},
+        "red_flag_filings": {t: fs for t, fs in af.load_flags(snapshot_dir, day).items()
+                             if t in names},
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],
         "owner_answers": owner_answers(runs_dir, day),

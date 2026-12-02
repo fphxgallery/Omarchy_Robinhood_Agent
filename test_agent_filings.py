@@ -251,3 +251,69 @@ class TestFilingForBrief(unittest.TestCase):
         got = ab.filing_for_brief({"form": "SC 14D9", "date": "2026-12-02", "accession": "a"},
                                   "2026-12-02")
         self.assertEqual(got["says"], "not read yet")
+
+
+def _subs_items(*rows):
+    """Submissions JSON with (form, date, accession, items) rows."""
+    s = _subs(*[r[:3] for r in rows])
+    s["filings"]["recent"]["items"] = [r[3] for r in rows]
+    return s
+
+
+FLAGGY = _subs_items(("8-K", "2026-11-20", "r1", "4.02,9.01"),      # restatement
+                     ("8-K", "2026-11-15", "r2", "2.02,9.01"),      # earnings: not a flag
+                     ("NT 10-Q", "2026-11-14", "r3", ""),
+                     ("8-K", "2026-10-01", "r4", "4.01"),           # auditor change
+                     ("8-K", "2026-07-01", "r5", "1.03"),           # too old
+                     ("10-Q", "2026-11-10", "r6", ""))
+
+
+class TestRedFlags(unittest.TestCase):
+    def test_picks_flag_forms_and_items(self):
+        got = af.red_flag_filings(FLAGGY, "2026-09-03")
+        self.assertEqual([f["accession"] for f in got], ["r1", "r3", "r4"])
+        self.assertEqual(got[0]["items"], ["4.02"])
+        self.assertIn("restatement", got[0]["flag"])
+        self.assertEqual(got[1]["flag"], "late quarterly report")
+
+    def test_clean_company_has_none(self):
+        self.assertEqual(af.red_flag_filings(DDI, "2026-09-01"), [])
+
+    def test_collect_fills_flags_from_the_same_fetch(self):
+        calls, flags = [], {}
+
+        def fetch(url):
+            calls.append(url)
+            return FLAGGY
+        af.collect(["ABC"], {"ABC": 7}, "2026-10-18", fetch=fetch, delay=0, flags=flags,
+                   flags_since="2026-09-03")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([f["accession"] for f in flags["ABC"]], ["r1", "r3", "r4"])
+
+    def test_lines_put_new_buys_first(self):
+        flags = {"HELD": af.red_flag_filings(FLAGGY, "2026-09-03")[1:2],
+                 "NEWB": af.red_flag_filings(FLAGGY, "2026-09-03")[:1]}
+        plan = {"items": [{"action": "place_buy", "ticker": "NEWB", "new_position": True}],
+                "open_buys": []}
+        lines = af.flag_lines(flags, plan)
+        self.assertTrue(lines[0].startswith("NEWB: red-flag SEC filing -- 8-K item 4.02 11-20"))
+        self.assertIn("a look before the buy fills", lines[0])
+        self.assertNotIn("before the buy fills", lines[1])
+
+    def test_flags_file_only_counts_for_its_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            af.write_flags(os.path.join(d, af.FLAGS), {"ABC": [{"form": "NT 10-Q"}]}, "2026-12-02")
+            self.assertIn("ABC", af.load_flags(d, "2026-12-02"))
+            self.assertEqual(af.load_flags(d, "2026-12-03"), {})
+
+    def test_telegram_section(self):
+        plan = {"generated_for": "2026-12-02", "items": [], "notes": [], "refusals": [],
+                "positions": []}
+        text = an.summarize(plan, filing_flags=["ABC: red-flag SEC filing -- NT 10-Q."])
+        self.assertIn("<b>Filings</b>", text)
+        self.assertIn("ABC: red-flag", text)
+
+    def test_web_coming_up(self):
+        import agent_web as aw
+        items = aw.coming_up({"positions": []}, flags={"ABC": af.red_flag_filings(FLAGGY, "2026-09-03")})
+        self.assertTrue(any("red-flag SEC filing" in h and "ABC" in h for _, h in items))

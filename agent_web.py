@@ -351,6 +351,15 @@ def deal_alerts(plan: dict, snapshot_dir: str) -> list:
         return []
 
 
+def red_flags(plan: dict, snapshot_dir: str) -> dict:
+    """{ticker: [red-flag SEC filing]} for the plan's names, from today's run; never raises."""
+    try:
+        import agent_filings as af
+        return af.load_flags(snapshot_dir, plan.get("generated_for") or "")
+    except Exception:                       # noqa: BLE001
+        return {}
+
+
 def news_by_ticker(plan: dict, snapshot_dir: str) -> dict:
     """{ticker: agent_news.summary} for the plan's names. Report-only; never raises."""
     try:
@@ -828,13 +837,19 @@ def stale_deals(plan: dict) -> list:
         return []
 
 
-def coming_up(plan: dict, alerts: list = None, stale: list = None) -> list:
+def coming_up(plan: dict, alerts: list = None, stale: list = None, flags: dict = None) -> list:
     """[(class, html)] -- what the next few runs may act on, most pressing first."""
     first, reports, rest = [], [], []
     base = plan.get("generated_for")
     for t, why in stale or []:
         first.append(("urgent", "<b>%s</b> deals.json entry is stale (%s): remove it, or "
                       "update the offer and expiry" % (_e(t), _e(why))))
+    for t in sorted(flags or {}):
+        fs = flags[t]
+        first.append(("urgent", "<b>%s</b> red-flag SEC filing (%s): report-only, worth a look"
+                      % (_e(t), _e("; ".join("%s %s, %s" % (
+                          "8-K item " + ", ".join(f["items"]) if f.get("items") else f["form"],
+                          f["date"][5:], f["flag"]) for f in fs[:2])))))
     for t, fs in alerts or []:
         first.append(("urgent", "<b>%s</b> SEC deal filing (%s): add the offer to deals.json "
                       "if it is a cash deal for %s"
@@ -1062,7 +1077,7 @@ def _status_line(runs: list, next_run: str, live: bool) -> str:
 def render(plan: dict, history: list, runs: list, *, next_run: str = "",
            live: bool = False, failed: bool = False, now: str = "",
            trades: list = None, tags: dict = None, news: dict = None,
-           analyst: dict = None, alerts: list = None) -> str:
+           analyst: dict = None, alerts: list = None, flags: dict = None) -> str:
     import agent_trades
     import web_theme
     book = plan.get("positions") or []
@@ -1112,7 +1127,7 @@ def render(plan: dict, history: list, runs: list, *, next_run: str = "",
                                                  filed={t for t, _ in alerts or []},
                                                  base=plan.get("generated_for")),
                           BOOK_KEY,
-                          coming_up_card(coming_up(plan, alerts, stale_deals(plan))), analyst_card(analyst))
+                          coming_up_card(coming_up(plan, alerts, stale_deals(plan), flags)), analyst_card(analyst))
             + '<footer>Generated %s · refreshes every 5 minutes</footer>' % _e(now))
     return web_theme.page("RH Agent", "dashboard", body,
                           crumb="Dashboard", context=_long_date(plan.get("generated_for")),
@@ -1876,7 +1891,8 @@ def main(argv=None) -> int:
                       analyst=_read(os.path.join(a.runs_dir, plan.get("generated_for") or "",
                                                  "analyst_%s.json"
                                                  % (plan.get("generated_for") or ""))),
-                      alerts=deal_alerts(plan, a.snapshot_dir))
+                      alerts=deal_alerts(plan, a.snapshot_dir),
+                      flags=red_flags(plan, a.snapshot_dir))
         path = write_page(page, os.path.join(a.runs_dir, "web"))
         web = os.path.join(a.runs_dir, "web")
         tags = insider_tags(plan, a.snapshot_dir)

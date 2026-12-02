@@ -14,6 +14,12 @@ That has three consequences, and all three are why value could never be audited:
   3. The screen sees only what it already filtered for, so the rejected population — the
      control group a filter has to be measured against — is thrown away at the source.
 
+2026-12-02: the n8n source is gone. Its capture stopped on 2026-09-29, the agent's own
+capture (agent_capture.py) replaced it, and the loader below was removed with its key. The
+n8n-era snapshots (2026-08-14..09-29) survive only in the replay cache, ~/oil_backtest/
+snaps.pkl on the VM, already normalised. What follows is the history of why there were two
+sources.
+
 Since 2026-08-14 a snapshot HAS been accumulating, in the n8n `finviz_universe` data table
 (44,558 rows, 2026-08-14..2026-08-31, ~3,414 names per weekday). The local
 `reports/snapshots/` store that `capture.py` writes went quiet after its first universe file
@@ -41,18 +47,13 @@ in the first snapshots to a DIFFERENT REAL COMPANY ("AA" is Alcoa), which is wor
 dropping them.
 
 CLI:
-    python3 universe_source.py --local reports/snapshots/universe_2026-08-14.json.gz
-    python3 universe_source.py --n8n --asof 2026-08-31
-    python3 universe_source.py --n8n --list-dates
+    python3 universe_source.py --local ~/stock_agent_snapshots/universe_2026-12-01.json.gz
 """
 
 import gzip
 import json
 import os
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 from typing import Optional
 
 # --- canonical schema -------------------------------------------------------------------
@@ -163,188 +164,6 @@ def _blank_row() -> dict:
     return {f: None for f in CANONICAL_FIELDS}
 
 
-# --- n8n data table ---------------------------------------------------------------------
-
-N8N_BASE_URL = os.environ.get("N8N_BASE_URL", "")
-N8N_UNIVERSE_TABLE_ID = os.environ.get("N8N_UNIVERSE_TABLE_ID", "jQ79TgogoLEFyT0s")
-
-# The public API caps `limit` at 250 and rejects anything larger outright, so this is a
-# hard ceiling and not a tuning knob. Paging is cursor-based: a response carries
-# `nextCursor` when more rows follow, and there is no skip/offset parameter at all.
-_PAGE = 250
-_ROWS_PATH = "/api/v1/data-tables/" + N8N_UNIVERSE_TABLE_ID + "/rows"
-
-
-def _n8n_key() -> str:
-    key = os.environ.get("N8N_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError(
-            "N8N_API_KEY is not set, so the finviz_universe table cannot be read. The n8n "
-            "public API at " + N8N_BASE_URL + " answers 401 without it. Create a key in n8n "
-            "under Settings -> n8n API and export it; this module never stores one."
-        )
-    return key
-
-
-def _encode(params: dict) -> str:
-    """Query string the data-table API accepts.
-
-    `filter` is validated twice: the value must be a JSON string AND must arrive with every
-    reserved character percent-encoded. urlencode's quote_plus leaves enough of them intact
-    that the server rejects the request, so each value is quoted explicitly with safe="".
-    """
-    return "&".join(k + "=" + urllib.parse.quote(str(v), safe="") for k, v in params.items())
-
-
-# Cloudflare fronts the n8n instance and answers 403 (error 1010,
-# "browser_signature_banned") to urllib's default `Python-urllib/3.x` User-Agent, BEFORE the
-# request ever reaches n8n. The failure is easy to misread as an auth problem and is not one:
-# with no key at all the same URL answers 401, so a 403 here means the request was refused at
-# the edge and the key was never checked. Any non-urllib UA is accepted -- curl's works
-# unchanged -- so this states honestly what it is rather than impersonating a browser.
-_USER_AGENT = "stock-agent/1.0 (+universe_source.py)"
-
-
-def _n8n_get(path: str, params: dict) -> dict:
-    url = N8N_BASE_URL.rstrip("/") + path + "?" + _encode(params)
-    req = urllib.request.Request(url, headers={"X-N8N-API-KEY": _n8n_key(),
-                                               "Accept": "application/json",
-                                               "User-Agent": _USER_AGENT})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")[:400]
-        raise RuntimeError("n8n API " + str(e.code) + " on " + path + ": " + body) from None
-
-
-def _n8n_pages(params: dict):
-    """Yield each page of rows, following `nextCursor` until the table runs out.
-
-    MEASURED, AND THE REASON EVERY PARAMETER IS RESENT ON EVERY PAGE: a cursor alone does
-    NOT carry the query. Sending only `cursor` silently drops `filter` and `sortBy` and
-    resumes over the unfiltered table — asking for one asof returned page one correctly,
-    then poured the other 44,000 rows in behind it, with no error to notice. The bug is
-    invisible unless you count. Resending `filter`/`sortBy`/`limit` alongside the cursor
-    keeps the query intact, so that is what this does.
-    """
-    page = _n8n_get(_ROWS_PATH, params)
-    while True:
-        rows = page.get("data") or []
-        if rows:
-            yield rows
-        cursor = page.get("nextCursor")
-        if not cursor or not rows:
-            return
-        page = _n8n_get(_ROWS_PATH, dict(params, cursor=cursor))
-
-
-def normalize_n8n(row: dict) -> dict:
-    """One finviz_universe row -> canonical. Percents arrive as '19.53%' strings."""
-    out = _blank_row()
-    out["ticker"] = _real_ticker(row.get("ticker"), row.get("capture_meta"))
-    out["asof"] = row.get("asof")
-    for k in ("company", "sector", "industry", "country", "earnings_date"):
-        out[k] = row.get(k)
-    out["market_cap"] = _big(row.get("market_cap"))
-    out["avg_volume"] = _big(row.get("avg_volume"))
-    for dst, src in (("pe", "pe"), ("forward_pe", "forward_pe"), ("peg", "peg"),
-                     ("pb", "pb"), ("ps", "ps"), ("curr_ratio", "curr_ratio"),
-                     ("debt_eq", "debt_eq"), ("lt_debt_eq", "lt_debt_eq"),
-                     ("beta", "beta"), ("rsi", "rsi"), ("price", "price")):
-        out[dst] = _num(row.get(src))
-    for dst, src in (("div_yield_pct", "div_yield"), ("eps_this_y_pct", "eps_this_y"),
-                     ("roa_pct", "roa"), ("roe_pct", "roe"), ("roic_pct", "roi"),
-                     ("profit_margin_pct", "profit_margin"), ("oper_margin_pct", "oper_margin"),
-                     ("gross_margin_pct", "gross_margin"), ("inst_own_pct", "inst_own"),
-                     ("sma200_pct", "sma200"), ("high_52w_pct", "high_52w"),
-                     ("low_52w_pct", "low_52w"), ("change_pct", "change")):
-        out[dst] = _pct_from_string(row.get(src))
-    return out
-
-
-def newest_snapshot_date() -> Optional[str]:
-    """The most recent asof, in ONE request.
-
-    Sorting is reliable on the first page, and a snapshot is ~3,400 rows against a 250-row
-    page, so the whole page is the newest date. This exists because the common case — "screen
-    today" — should not pay for the full-table scan that enumerating every date requires.
-    """
-    page = _n8n_get(_ROWS_PATH, {"limit": 1, "sortBy": "asof:desc"})
-    rows = page.get("data") or []
-    return rows[0].get("asof") if rows else None
-
-
-def list_snapshot_dates(limit: int = 40) -> list:
-    """Distinct asof values present in the table, newest first.
-
-    The data-table API has no DISTINCT and drops sorting once paging starts, so the only
-    honest way to enumerate dates is to walk the table and collect them. That is the whole
-    table — ~44,000 rows in pages of 250, about 25 seconds. Reach for
-    `newest_snapshot_date()` instead whenever one date is all you need.
-    """
-    dates = set()
-    for rows in _n8n_pages({"limit": _PAGE}):
-        for r in rows:
-            d = r.get("asof")
-            if d:
-                dates.add(d)
-    return sorted(dates, reverse=True)[:limit]
-
-
-def load_n8n(asof: Optional[str] = None) -> tuple:
-    """Return (asof, rows) for one snapshot from the n8n finviz_universe table.
-
-    `asof=None` means the newest snapshot present. Rows come back canonical.
-    """
-    if asof is None:
-        asof = newest_snapshot_date()
-        if not asof:
-            raise RuntimeError("finviz_universe returned no rows at all, so there is no "
-                               "snapshot to screen. Check the Finviz Universe Capture workflow.")
-
-    filt = json.dumps({"type": "and", "filters": [
-        {"columnName": "asof", "condition": "eq", "value": asof}]}, separators=(",", ":"))
-    rows = []
-    for got in _n8n_pages({"limit": _PAGE, "filter": filt, "sortBy": "ticker:asc"}):
-        rows.extend(got)
-    return asof, [normalize_n8n(r) for r in rows]
-
-
-def load_n8n_range(limit: int = 10, asofs: Optional[list] = None) -> list:
-    """Return [(asof, rows), ...] for several snapshots, OLDEST FIRST.
-
-    `asofs` names the snapshots explicitly; otherwise the newest `limit` are used. Ordering
-    is oldest-first because every consumer of this walks forward through time, and a list
-    that reads newest-first invites an off-by-one in the direction of the drift it reports.
-
-    THIS IS THE POINT OF RETAINING SNAPSHOTS. A single snapshot answers "is this cheap and
-    profitable this morning". Only a series answers "has it been, and is it getting better or
-    worse", which is the question the whole capture exists to make askable. Nothing else in
-    this system reads more than one day at a time.
-
-    Cost is real and worth stating: each snapshot is ~3,400 rows, so ten snapshots is ~34,000
-    rows over the data-table API in pages of 250. That is a slow call, not a cheap one.
-    """
-    if asofs is None:
-        asofs = list_snapshot_dates(limit=limit)
-        if not asofs:
-            raise RuntimeError("finviz_universe returned no rows at all, so there is no "
-                               "history to read. Check the Finviz Universe Capture workflow.")
-    out = []
-    for d in sorted(set(asofs)):
-        out.append(load_n8n(d))
-    return out
-
-
-def load_local_range(paths: list) -> list:
-    """Return [(asof, rows), ...] for several capture.py snapshots, OLDEST FIRST."""
-    loaded = [load_local(p) for p in paths]
-    return sorted(loaded, key=lambda t: str(t[0]))
-
-
-# --- local capture.py snapshot -----------------------------------------------------------
-
 def normalize_local(ticker: str, row: dict, asof: str) -> dict:
     """One `reports/snapshots/universe_*.json.gz` entry -> canonical.
 
@@ -423,30 +242,10 @@ def newest_local(dir_path: str) -> Optional[str]:
 def _main(argv) -> int:
     import argparse
     p = argparse.ArgumentParser(description="Load and normalise a universe snapshot.")
-    p.add_argument("--local", metavar="PATH", help="a capture.py universe_*.json.gz")
-    p.add_argument("--n8n", action="store_true", help="read the finviz_universe data table")
-    p.add_argument("--asof", help="snapshot date for --n8n (default: newest)")
-    p.add_argument("--list-dates", action="store_true", help="list snapshot dates and exit")
-    p.add_argument("--history", type=int, metavar="N",
-                   help="with --n8n, load the newest N snapshots instead of one")
+    p.add_argument("--local", metavar="PATH", required=True,
+                   help="a universe_*.json.gz capture")
     a = p.parse_args(argv)
-
-    if a.list_dates:
-        for d in list_snapshot_dates():
-            print(d)
-        return 0
-    if a.n8n and a.history:
-        series = load_n8n_range(limit=a.history)
-        print("loaded " + str(len(series)) + " snapshots: "
-              + ", ".join(d + " (" + str(len(r)) + ")" for d, r in series))
-        return 0
-    if a.local:
-        asof, rows = load_local(a.local)
-    elif a.n8n:
-        asof, rows = load_n8n(a.asof)
-    else:
-        p.error("pass --local PATH or --n8n")
-        return 2
+    asof, rows = load_local(a.local)
 
     have_roic = sum(1 for r in rows if r["roic_pct"] is not None)
     have_pe = sum(1 for r in rows if r["pe"] is not None)

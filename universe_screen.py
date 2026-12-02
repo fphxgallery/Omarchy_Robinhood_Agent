@@ -78,10 +78,10 @@ this module. Nothing here scores coverage.
 
 CLI:
     python3 universe_screen.py --local reports/snapshots/universe_2026-08-14.json.gz --top 15
-    python3 universe_screen.py --n8n --top 15
-    python3 universe_screen.py --n8n --asof 2026-08-27 --top 15 --json
-    python3 universe_screen.py --n8n --sectors
-    python3 universe_screen.py --n8n --top 15 --no-sector-rotation
+    python3 universe_screen.py --top 15                    # newest in ~/stock_agent_snapshots
+    python3 universe_screen.py --asof 2026-08-27 --top 15 --json
+    python3 universe_screen.py --sectors
+    python3 universe_screen.py --history 10 --top 15       # pass streak over the newest 10
 """
 
 import json
@@ -1191,12 +1191,14 @@ def _main(argv) -> int:
     import universe_source as src
 
     p = argparse.ArgumentParser(description="Screen and rank a retained universe snapshot.")
-    p.add_argument("--local", metavar="PATH")
-    p.add_argument("--n8n", action="store_true")
-    p.add_argument("--asof")
+    p.add_argument("--local", metavar="PATH", help="one snapshot file")
+    p.add_argument("--snapshot-dir", default=os.path.expanduser("~/stock_agent_snapshots"),
+                   help="the daily captures; used when --local is not given (default "
+                        "%(default)s)")
+    p.add_argument("--asof", help="with --snapshot-dir, the capture for this date")
     p.add_argument("--top", type=int, default=15)
     p.add_argument("--history", type=int, metavar="N",
-                   help="load the newest N snapshots and require a pass streak (n8n only)")
+                   help="load the newest N snapshots and require a pass streak")
     p.add_argument("--min-streak", type=int, default=MIN_STREAK_DEFAULT,
                    help="consecutive passing snapshots required (default %d)" % MIN_STREAK_DEFAULT)
     p.add_argument("--all-countries", action="store_true",
@@ -1220,14 +1222,21 @@ def _main(argv) -> int:
                    help="with --update-watchlist, report without writing")
     a = p.parse_args(argv)
 
-    if a.sectors:
+    def series(n: int) -> list:
+        """The newest n captures, oldest first (up to --asof when given)."""
         if a.local:
-            _, rows = src.load_local(a.local)
-        elif a.n8n:
-            _, rows = src.load_n8n(a.asof)
-        else:
-            p.error("pass --local PATH or --n8n")
-            return 2
+            return [src.load_local(a.local)]
+        import glob
+        paths = sorted(q for q in glob.glob(os.path.join(a.snapshot_dir, "universe_*.json.gz"))
+                       if not a.asof or os.path.basename(q)[9:19] <= a.asof)
+        if not paths:
+            p.error("no universe_*.json.gz in %s%s" % (a.snapshot_dir,
+                                                       " on or before " + a.asof if a.asof
+                                                       else ""))
+        return [src.load_local(q) for q in paths[-n:]]
+
+    if a.sectors:
+        _, rows = series(1)[-1]
         st = sector_strength(rows)
         if a.json:
             print(json.dumps(st, indent=1, sort_keys=True))
@@ -1236,14 +1245,7 @@ def _main(argv) -> int:
         return 0
 
     if a.update_watchlist:
-        if a.local:
-            series = [src.load_local(a.local)]
-        elif a.n8n:
-            series = src.load_n8n_range(limit=a.history or 10)
-        else:
-            p.error("pass --local PATH or --n8n")
-            return 2
-        acts = update_watchlist(series, path=a.watchlist, min_streak=a.min_streak,
+        acts = update_watchlist(series(a.history or 10), path=a.watchlist, min_streak=a.min_streak,
                                 add_top=a.top, reanchor=a.reanchor,
                                 tradable_only=not a.all_countries,
                                 enforce_freshness=not a.stale_ok, dry_run=a.dry_run,
@@ -1258,11 +1260,9 @@ def _main(argv) -> int:
         return 0
 
     if a.history:
-        if not a.n8n:
-            p.error("--history needs --n8n; the local store holds a single capture")
-            return 2
-        series = src.load_n8n_range(limit=a.history)
-        res = rank_durable(series, n=a.top, min_streak=a.min_streak,
+        if a.local:
+            p.error("--history reads --snapshot-dir; --local is a single capture")
+        res = rank_durable(series(a.history), n=a.top, min_streak=a.min_streak,
                            tradable_only=not a.all_countries,
                            one_per_industry=a.one_per_industry,
                            enforce_freshness=not a.stale_ok,
@@ -1273,14 +1273,7 @@ def _main(argv) -> int:
         print(_fmt_history(res))
         return 0
 
-    if a.local:
-        asof, rows = src.load_local(a.local)
-    elif a.n8n:
-        asof, rows = src.load_n8n(a.asof)
-    else:
-        p.error("pass --local PATH or --n8n")
-        return 2
-
+    asof, rows = series(1)[-1]
     res = top_value(rows, asof, n=a.top, tradable_only=not a.all_countries,
                     one_per_industry=a.one_per_industry,
                     enforce_freshness=not a.stale_ok,

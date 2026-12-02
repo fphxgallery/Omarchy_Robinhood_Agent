@@ -1116,11 +1116,10 @@ def main(argv=None) -> int:
     ap.add_argument("--deals", default="deals.json",
                     help="{ticker: {offer, note}} for holdings under an agreed cash deal; "
                          "entered by the owner, optional")
-    ap.add_argument("--snapshot", help="snapshot JSON (rows); omit to read the newest from n8n")
+    ap.add_argument("--snapshot", help="snapshot JSON (rows), for tests and one-off runs")
     ap.add_argument("--snapshot-dir",
                     help="directory of universe_*.json.gz captures; the newest is used. "
-                         "Preferred over --n8n: the local capture is the agent's own and "
-                         "does not depend on a workflow nobody is watching.")
+                         "One of --snapshot or --snapshot-dir is required.")
     ap.add_argument("--asof", help="snapshot date when --snapshot is given")
     ap.add_argument("--fills", help="broker filled-orders payload (JSON), for the re-buy "
                                      "cooldown")
@@ -1129,6 +1128,9 @@ def main(argv=None) -> int:
     ap.add_argument("--report-out", help="write the report markdown here")
     ap.add_argument("--max-orders", type=int, default=MAX_ORDERS_PER_RUN)
     a = ap.parse_args(argv)
+    if not a.snapshot and not a.snapshot_dir:
+        # The n8n table this used to fall back to stopped on 2026-09-29 and its key is gone.
+        ap.error("pass --snapshot-dir (the daily run's) or --snapshot")
 
     if os.path.exists(HALT_FILE):
         print("%s present: refusing to plan anything." % HALT_FILE, file=sys.stderr)
@@ -1164,17 +1166,6 @@ def main(argv=None) -> int:
         dated = {os.path.basename(p)[len("universe_"):-len(".json.gz")]: p for p in paths}
         month_ago_asof = month_ago_date(list(dated), asof)
         month_ago_rows = (universe_source.load_local(dated[month_ago_asof])[1]
-                          if month_ago_asof else [])
-    elif not a.snapshot:
-        import universe_source
-        series = universe_source.load_n8n_range(limit=REPRICE_LOWER_SNAPSHOTS)
-        asof, rows = series[-1]
-        if len(series) > 1:
-            prior_asof, prior_rows = series[-2]
-        older_rows = [r for _, r in reversed(series[:-2])]
-        older_asofs = [a for a, _ in reversed(series[:-2])]
-        month_ago_asof = month_ago_date(universe_source.list_snapshot_dates(60), asof)
-        month_ago_rows = (universe_source.load_n8n(month_ago_asof)[1]
                           if month_ago_asof else [])
 
     state = _load(a.state)

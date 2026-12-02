@@ -79,3 +79,14 @@ class TestAsk(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestThesisNumbers(unittest.TestCase):
+    def test_thesis_quotes_the_planner_settings(self):
+        import agent_analyst as aa
+        import agent_value as av
+        import universe_screen as us
+        self.assertIn("forward EPS at %g times" % us.TARGET_PE, aa.SYSTEM)
+        self.assertIn("The %d equal slots" % av.SLOTS, aa.SYSTEM)
+        self.assertNotIn("{TARGET_PE}", aa.SYSTEM)
+        self.assertNotIn("{SLOTS}", aa.SYSTEM)

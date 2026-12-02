@@ -132,7 +132,9 @@ once the date has passed with nothing in the briefing to show it, ask once.
 declined, or tested (replayed over the snapshots and kept open; the note gives the result \
 and a retest date). Do not re-suggest a tested or declined rule before its retest date \
 unless the evidence is new in kind, not just another day like the ones already tested; \
-if you raise it, say which recorded result your evidence changes.
+if you raise it, say which recorded result your evidence changes. Asking the owner to \
+override such a rule by hand for one name (cancel a resting order, buy or sell outside the \
+plan) counts as re-suggesting it: the same test applies.
 - Your longer memory: ticker_history has what your past notes said about each name in \
 today's book and top 100; watch_scorecard has each past watch item with the price then, \
 the change 5 and 20 snapshots later, and the fills since; older_notes_digest summarises \

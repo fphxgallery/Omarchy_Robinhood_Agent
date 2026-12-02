@@ -48,6 +48,28 @@ def earnings_date_note(row: dict, asof: str):
             "posted on Finviz yet" % (row.get("earnings_date"), -dte))
 
 
+FILING_EXCERPT_DAYS = 7     # older filings keep their facts; their excerpts are left out
+
+
+def filing_for_brief(f: dict, day: str) -> dict:
+    """One deal filing as the analyst sees it: what EDGAR lists, what the filing says (facts
+    found by pattern), and -- for the last week's filings -- a short excerpt of its text."""
+    import agent_filings as af
+    out = {k: f[k] for k in ("form", "date", "accession") if k in f}
+    out["meaning"] = af.DEAL_FORMS.get(f.get("form"))
+    rd = f.get("read")
+    if not rd:
+        out["says"] = "not read yet"
+        return out
+    out["facts_found"] = rd.get("facts") or {}
+    recent = (datetime.date.fromisoformat(day)
+              - datetime.date.fromisoformat(f["date"])).days <= FILING_EXCERPT_DAYS
+    if recent:
+        out["excerpt"] = rd.get("excerpt") or ""
+        out["exhibits"] = rd.get("exhibits") or []
+    return out
+
+
 def rules() -> dict:
     """The agent's rules, read from the constants that enforce them."""
     return {
@@ -138,7 +160,9 @@ def rules() -> dict:
         "cadence": "one run per weekday at 17:30 ET: capture, fetch, decide, execute, news, "
                    "SEC deal filings, analyst, report, notify",
         "deal_filings": "report-only: SEC tender/merger/going-private forms for the book's "
-                        "names; the owner reads them and enters cash offers in deals.json",
+                        "names, each with what its text says (expiry, price, tendered, "
+                        "extension, matched by pattern) and a recent excerpt; the owner "
+                        "enters cash offers in deals.json",
     }
 
 
@@ -552,9 +576,11 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
         "insider": {t: dict(ins_recent[t], tag=ai.tag(t, ins_recent))
                     for t in names if t in ins_recent},
         "news": {t: news_for(t) for t in names},
-        "deal_filings": {t: {"filings": [dict(f, meaning=af.DEAL_FORMS.get(f["form"]))
-                                         for f in af.recent(filings_led, t, day)],
-                             "in_deals_file": t in deals}
+        "deal_filings": {t: dict({"filings": [filing_for_brief(f, day)
+                                              for f in af.recent(filings_led, t, day)],
+                                  "in_deals_file": t in deals},
+                                 **({"deal_list": deals[t]} if isinstance(deals.get(t), dict)
+                                    else {}))
                          for t in names if af.recent(filings_led, t, day)},
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],

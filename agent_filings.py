@@ -12,6 +12,14 @@ offer), SC 14D9 (the target's answer to it), SC 13E3 (going private), PREM14A an
 (the merger proxy). For DDI, EDGAR listed SC TO-C and SC14D9C on 11-09 and SC 14D9 and SC
 13E3 on 11-10. A form is a fact; a headline is a keyword match.
 
+WHAT EACH FILING SAYS (2026-12-02). A filing new to the ledger is also opened: its documents
+(the main one and its exhibits) are read as text, once, and stored with it. Plain code pulls
+out the expiry date, any per-share price, any count of shares tendered, any sentence about an
+extension, and a short excerpt, so the analyst -- which has no tools on purpose -- can tell
+what an amendment changed without asking the owner (DDI's 12-02 amendment changed nothing,
+and the owner had to look). The extraction is a pattern match, not a reading: a fact it
+misses is absent, not false.
+
 WHAT IT CANNOT TELL. EDGAR lists a filing under every company named on it, so a holding
 that is the BIDDER shows the same forms as one that is the target. Nor does it read the
 offer price or whether the deal is cash. Both are the owner's to read before a deals.json
@@ -36,10 +44,16 @@ LEDGER = "filings.json"
 TICKERS_CACHE = "sec_tickers.json"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK%010d.json"
+ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/%d/%s/"
 TICKERS_MAX_AGE_DAYS = 7
 KEEP_DAYS = 120                 # the ledger forgets filings older than this
 RECENT_DAYS = 45                # a filing is shown and alerted on for this long
 REQUEST_DELAY_S = 0.25          # the SEC's ceiling is 10 requests a second
+MAX_READS_PER_RUN = 12          # filings opened per run; the rest wait for the next run
+MAX_DOCS_PER_FILING = 4         # the main document and up to three exhibits
+MAX_DOC_BYTES = 400_000         # a merger proxy runs to megabytes; the facts are up front
+EXCERPT_CHARS = 1200            # the main document's body, cover page skipped
+EXHIBIT_EXCERPT_CHARS = 700
 DEFAULT_USER_AGENT = "stock-agent-research contact@example.com"
 
 DEAL_FORMS = {
@@ -77,6 +91,135 @@ def fetch_json(url: str, *, opener=None, timeout: float = 20.0):
                                                "Accept": "application/json"})
     with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_text(url: str, *, opener=None, timeout: float = 30.0) -> str:
+    """A document's text: tags, scripts and styles dropped, entities decoded, spaces collapsed."""
+    import html
+    import re
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent()})
+    with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
+        raw = resp.read(MAX_DOC_BYTES).decode("utf-8", "replace")
+    raw = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", raw)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw))).strip()
+
+
+_MONTHS = ("january february march april may june july august september october november "
+           "december").split()
+
+
+def _iso(month: str, day: str, year: str):
+    try:
+        return datetime.date(int(year), _MONTHS.index(month.lower()) + 1, int(day)).isoformat()
+    except ValueError:
+        return None
+
+
+def _sentence(text: str, start: int, end: int, cap: int = 400) -> str:
+    """The sentence around text[start:end], at most `cap` characters."""
+    a = max(text.rfind(". ", 0, start) + 2, start - cap // 2, 0)
+    b = text.find(". ", end)
+    b = min(b + 1 if b >= 0 else len(text), end + cap // 2)
+    return text[a:b].strip()
+
+
+def extract(text: str) -> dict:
+    """Facts a deal filing states, by pattern. Only what it finds; nothing is inferred."""
+    import re
+    months = "|".join(_MONTHS)
+    out = {}
+    exp = []
+    for m in re.finditer(r"(?i)\b(?:will expire|expires|expire at|expire on|expiration time|"
+                         r"expiration date)\b.{0,160}?\b(%s)\s+(\d{1,2}),\s+(\d{4})" % months,
+                         text):
+        d = _iso(*m.groups())
+        if d and d not in exp:
+            exp.append(d)
+    if exp:
+        out["expiry_dates"] = exp
+    prices = []
+    for m in re.finditer(r"(?:US)?\$\s?(\d[\d,]*\.\d{2})\s+(?i:net\s+)?(?i:per)\s+"
+                         r"(ADS|American Depositary Share|share|Share|common share|Common Share)",
+                         text):
+        v = "%s per %s" % (m.group(1), m.group(2))
+        if v not in prices:
+            prices.append(v)
+    if prices:
+        out["prices"] = prices[:4]
+    tendered = []
+    for m in re.finditer(r"(?i)validly tendered and not (?:validly |properly )?withdrawn", text):
+        sent = _sentence(text, m.start(), m.end())
+        if re.search(r"\b\d{1,3}(?:,\d{3})+\b", sent) and sent not in tendered:
+            tendered.append(sent)
+    if tendered:
+        out["tender_sentences"] = tendered[:2]
+    ext = []
+    # Done, not hypothetical: "has extended", "was extended", "announced an extension".
+    # Boilerplate ("no extension of the Offer shall extend past...") does not match.
+    for m in re.finditer(r"(?i)\b(?:has|have|had) (?:been )?extended\b|\bwas extended\b|"
+                         r"\bis (?:hereby )?extend(?:ed|ing) the\b|"
+                         r"\bannounc\w* (?:an |the )?extension\b", text):
+        if re.search(r"(?i)\b(unless|if|until)\b", text[max(0, m.start() - 30):m.start()]):
+            continue                       # "unless the offer is extended": the usual caveat
+        sent = _sentence(text, m.start(), m.end())
+        if not re.search(r"(?i)\boffer\b|\bexpir", sent):
+            continue                       # a loan or a lease extended, not the deal
+        if sent not in ext:
+            ext.append(sent)
+    if ext:
+        out["extension"] = ext[:2]
+    return out
+
+
+def body_excerpt(text: str, cap: int = EXCERPT_CHARS) -> str:
+    """The filing's own words: from where the body starts, past the cover page."""
+    import re
+    m = re.search(r"This Amendment|amends and supplements|Item 1\b|INTRODUCTION|Introduction",
+                  text)
+    start = m.start() if m else 0
+    return text[start:start + cap].strip()
+
+
+def read_filing(cik: int, accession: str, primary=None, *, fetch=fetch_json,
+                fetch_doc=fetch_text, delay: float = REQUEST_DELAY_S) -> dict:
+    """{"facts", "excerpt", "exhibits"} for one filing; raises on a failed fetch."""
+    import re
+    base = ARCHIVE_URL % (cik, accession.replace("-", ""))
+    items = ((fetch(base + "index.json") or {}).get("directory") or {}).get("item") or []
+    names = [i.get("name", "") for i in items]
+    docs = [n for n in names if n.lower().endswith((".htm", ".html", ".txt"))
+            and "index" not in n.lower() and not n.startswith(accession)
+            and not re.match(r"(?i)^R\d+\.htm$", n)]       # XBRL viewer pages
+    docs.sort(key=lambda n: (n != primary, n))
+    facts, excerpt, exhibits = {}, "", []
+    for k, n in enumerate(docs[:MAX_DOCS_PER_FILING]):
+        time.sleep(delay)
+        text = fetch_doc(base + n)
+        for key, vals in extract(text).items():
+            facts.setdefault(key, [])
+            facts[key] += [v for v in vals if v not in facts[key]]
+        if k == 0:
+            excerpt = body_excerpt(text)
+        else:
+            exhibits.append({"document": n, "excerpt": text[:EXHIBIT_EXCERPT_CHARS].strip()})
+    return {"facts": facts, "excerpt": excerpt, "exhibits": exhibits}
+
+
+def read_new(led: dict, *, reader=read_filing, limit: int = MAX_READS_PER_RUN,
+             today: str = None, log=print) -> int:
+    """Open filings in the ledger not yet read, newest first; returns how many were read.
+    A failed read is left unread and tried on the next run."""
+    todo = sorted(((f["date"], t, f) for t, fs in led.items() for f in fs
+                   if "read" not in f and f.get("cik")), key=lambda x: x[0], reverse=True)
+    n = 0
+    for _, t, f in todo[:limit]:
+        try:
+            f["read"] = dict(reader(f["cik"], f["accession"], f.get("document")),
+                             on=today or datetime.date.today().isoformat())
+            n += 1
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log("filings: could not read %s %s (%s)" % (t, f["form"], e))
+    return n
 
 
 def _read(path: str):
@@ -117,10 +260,14 @@ def deal_filings(submissions: dict, since: str) -> list:
     """Deal-form filings on or after `since`, newest first."""
     rec = ((submissions or {}).get("filings") or {}).get("recent") or {}
     out = []
-    for form, day, acc in zip(rec.get("form") or [], rec.get("filingDate") or [],
-                              rec.get("accessionNumber") or []):
+    docs = rec.get("primaryDocument") or []
+    for i, (form, day, acc) in enumerate(zip(rec.get("form") or [], rec.get("filingDate") or [],
+                                             rec.get("accessionNumber") or [])):
         if form in DEAL_FORMS and day >= since:
-            out.append({"form": form, "date": day, "accession": acc})
+            f = {"form": form, "date": day, "accession": acc}
+            if i < len(docs) and docs[i]:
+                f["document"] = docs[i]
+            out.append(f)
     return sorted(out, key=lambda f: (f["date"], f["form"]), reverse=True)
 
 
@@ -135,7 +282,8 @@ def update_ledger(path: str, found: dict, today: str) -> dict:
     cut = (datetime.date.fromisoformat(today) - datetime.timedelta(days=KEEP_DAYS)).isoformat()
     for t, fs in found.items():
         seen = {f["accession"]: f for f in led.get(t, [])}
-        seen.update({f["accession"]: f for f in fs})
+        for f in fs:                       # keep what an earlier run read from the filing
+            seen[f["accession"]] = dict(seen.get(f["accession"], {}), **f)
         led[t] = sorted(seen.values(), key=lambda f: (f["date"], f["form"]), reverse=True)
     led = {t: [f for f in fs if f["date"] >= cut] for t, fs in led.items()}
     led = {t: fs for t, fs in led.items() if fs}
@@ -209,7 +357,7 @@ def collect(tickers: list, ciks: dict, since: str, *, fetch=fetch_json,
             log("filings: %s skipped (%s)" % (t, e))
             continue
         if fs:
-            found[t] = fs
+            found[t] = [dict(f, cik=cik) for f in fs]
     return found
 
 
@@ -231,7 +379,10 @@ def main(argv=None) -> int:
                   "SEC_USER_AGENT in .env); nothing checked", file=sys.stderr)
             return 0
         found = collect(tickers, ciks, since)
-        led = update_ledger(os.path.join(a.snapshot_dir, LEDGER), found, today)
+        path = os.path.join(a.snapshot_dir, LEDGER)
+        led = update_ledger(path, found, today)
+        if read_new(led, today=today):
+            _write(path, led)
         for t, fs in alerts(led, tickers, load_deals(), today):
             print(alert_text(t, fs))
         print("filings: %d names checked, %d with a recent deal filing"

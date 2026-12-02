@@ -151,3 +151,103 @@ class TestStaleDeals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The notice DDI filed 2026-12-02 (exhibit (a)(5)(F) to its SC 14D9/A), trimmed.
+DDI_NOTICE = ("Notice of Offer to Purchase for Cash All Outstanding American Depositary Shares "
+              "of DoubleDown Interactive Co., Ltd. at US$16.25 Net Per American Depositary Share "
+              "by DoubleU Games Co., Ltd. THE OFFER AND WITHDRAWAL RIGHTS WILL EXPIRE AT 5:00 "
+              "P.M., NEW YORK CITY TIME, ON DECEMBER 10, 2026 (THE “EXPIRATION TIME”), "
+              "UNLESS THE OFFER IS EXTENDED OR EARLIER TERMINATED. at a price of US$16.25 per ADS "
+              "(equivalent to US$325.00 per Common Share), net to the tendering holder in cash.")
+
+
+class TestExtract(unittest.TestCase):
+    def test_ddi_notice_terms(self):
+        got = af.extract(DDI_NOTICE)
+        self.assertEqual(got["expiry_dates"], ["2026-12-10"])
+        self.assertIn("16.25 per ADS", got["prices"])
+        self.assertIn("325.00 per Common Share", got["prices"])
+        self.assertNotIn("tender_sentences", got)
+        self.assertNotIn("extension", got)       # "unless extended" is not an extension
+
+    def test_extension_and_tender_count(self):
+        text = ("Purchaser has extended the Expiration Time to 5:00 p.m., New York City time, on "
+                "January 7, 2027. As of the prior expiration, 1,234,567 ADSs had been validly "
+                "tendered and not validly withdrawn, about 61% of the ADSs sought.")
+        got = af.extract(text)
+        self.assertEqual(got["expiry_dates"], ["2027-01-07"])
+        self.assertIn("has extended", got["extension"][0])
+        self.assertIn("1,234,567", got["tender_sentences"][0])
+
+    def test_nothing_found(self):
+        self.assertEqual(af.extract("Item 9. Exhibits. Signature."), {})
+
+    def test_excerpt_skips_the_cover(self):
+        text = "UNITED STATES SECURITIES AND EXCHANGE COMMISSION cover page This Amendment No. 2 amends"
+        self.assertTrue(af.body_excerpt(text).startswith("This Amendment No. 2"))
+
+
+class TestReadFiling(unittest.TestCase):
+    def test_reads_main_document_then_exhibits(self):
+        index = {"directory": {"item": [{"name": "0001-26-1-index.html"}, {"name": "0001-26-1.txt"},
+                                        {"name": "ex99.htm"}, {"name": "main.htm"}]}}
+        urls = []
+
+        def doc(url):
+            urls.append(url)
+            return ("cover This Amendment No. 2 adds a notice." if url.endswith("main.htm")
+                    else DDI_NOTICE)
+        got = af.read_filing(1799567, "0001-26-1", "main.htm", fetch=lambda u: index,
+                             fetch_doc=doc, delay=0)
+        self.assertEqual([u.rsplit("/", 1)[1] for u in urls], ["main.htm", "ex99.htm"])
+        self.assertIn("/data/1799567/0001261/", urls[0])
+        self.assertTrue(got["excerpt"].startswith("This Amendment No. 2"))
+        self.assertEqual(got["facts"]["expiry_dates"], ["2026-12-10"])
+        self.assertEqual(got["exhibits"][0]["document"], "ex99.htm")
+
+    def test_read_new_once_and_retries_failures(self):
+        led = {"DDI": [{"form": "SC 14D9/A", "date": "2026-12-02", "accession": "a", "cik": 1},
+                       {"form": "SC 14D9", "date": "2026-11-10", "accession": "b", "cik": 1},
+                       {"form": "SC TO-C", "date": "2026-11-09", "accession": "c"}]}  # no cik
+
+        def reader(cik, acc, doc):
+            if acc == "b":
+                raise urllib.error.URLError("down")
+            return {"facts": {}, "excerpt": acc, "exhibits": []}
+        self.assertEqual(af.read_new(led, reader=reader, today="2026-12-02", log=lambda m: None), 1)
+        a, b, c = led["DDI"]
+        self.assertEqual(a["read"]["on"], "2026-12-02")
+        self.assertNotIn("read", b)                  # tried again next run
+        self.assertNotIn("read", c)                  # no CIK yet: waits for the next collect
+        self.assertEqual(af.read_new(led, reader=reader, log=lambda m: None), 0)
+
+    def test_ledger_merge_keeps_what_was_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "filings.json")
+            af.update_ledger(p, {"DDI": [{"form": "SC 14D9", "date": "2026-11-10",
+                                          "accession": "a", "read": {"facts": {}}}]}, "2026-11-11")
+            led = af.update_ledger(p, {"DDI": [{"form": "SC 14D9", "date": "2026-11-10",
+                                                "accession": "a", "cik": 1}]}, "2026-12-02")
+            self.assertIn("read", led["DDI"][0])
+            self.assertEqual(led["DDI"][0]["cik"], 1)
+
+
+class TestFilingForBrief(unittest.TestCase):
+    def test_recent_has_excerpt_old_has_facts_only(self):
+        import agent_brief as ab
+        rd = {"facts": {"expiry_dates": ["2026-12-10"]}, "excerpt": "x", "exhibits": [{}]}
+        new = ab.filing_for_brief({"form": "SC 14D9/A", "date": "2026-12-02", "accession": "a",
+                                   "cik": 1, "read": rd}, "2026-12-02")
+        old = ab.filing_for_brief({"form": "SC 14D9", "date": "2026-11-10", "accession": "b",
+                                   "read": rd}, "2026-12-02")
+        self.assertEqual(new["excerpt"], "x")
+        self.assertNotIn("cik", new)
+        self.assertEqual(old["facts_found"]["expiry_dates"], ["2026-12-10"])
+        self.assertNotIn("excerpt", old)
+
+    def test_unread(self):
+        import agent_brief as ab
+        got = ab.filing_for_brief({"form": "SC 14D9", "date": "2026-12-02", "accession": "a"},
+                                  "2026-12-02")
+        self.assertEqual(got["says"], "not read yet")

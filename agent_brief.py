@@ -83,10 +83,11 @@ def rules() -> dict:
                                 sorted(us.EXCLUDED_COUNTRIES), sorted(us.EXCLUDED_TICKERS)),
         "held_outside_universe": "a held or pending name that falls outside the universe (e.g. "
                                  "under the market-cap floor) is still fetched by ticker each day "
-                                 "and marked outside_universe: its exit and thesis checks keep "
-                                 "running, but the rank, the sector score and the candidates "
-                                 "never include it, so it is never bought again while outside "
-                                 "(since 2026-10-20)",
+                                 "and marked outside_universe: its exit, thesis checks and "
+                                 "top-ups keep running, as for a holding over a sector or EM "
+                                 "cap, but the rank, the sector score and the candidates never "
+                                 "include it, so once sold it is never bought back as a new "
+                                 "position while outside (since 2026-10-20)",
         "quality_gates": {"pe_between": [us.MIN_PE, us.MAX_PE],
                           "forward_pe_max_x_trailing": us.MAX_FWD_PE_RATIO,
                           "debt_to_equity_max": us.MAX_DEBT_EQ,

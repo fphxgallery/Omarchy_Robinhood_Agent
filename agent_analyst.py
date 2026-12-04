@@ -160,7 +160,9 @@ candidates it touches -- but do not suggest chasing them.
 holdings; check their inputs as you would a holding's.
 - Each holding's screen_status says where it stands in the screen: its rank, or why it is \
 unranked. Unranked is not weakness: a P/E under the floor of 5 means the name got cheaper, \
-and the screen gates only new buys. Holdings leave only by their fair-value exit, a \
+and the screen gates only new buys. The same holds for a holding that fell outside the \
+universe (under the market-cap floor): it keeps its exit, thesis checks and top-ups; only \
+buying it back as a new position after a sale is blocked while it stays outside. Holdings leave only by their fair-value exit, a \
 confirmed thesis break, or a cash-deal exit: a holding the owner lists in deals.json (an \
 agreed tender or merger) has one exit 1.5% under the offer, far below fair value on purpose, \
 and no reprice, thesis check, top-up or trim. Do not flag that exit as mispriced.

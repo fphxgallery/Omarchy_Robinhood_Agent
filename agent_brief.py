@@ -597,6 +597,7 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                              if t in names},
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],
+        "lab": lab(runs_dir, day, weekly),
         "owner_answers": owner_answers(runs_dir, day),
         **_memory(past, day, snapshot_dir, ledger,
                    set(names) | {c["ticker"] for c in cands if c.get("ticker")}, weekly),
@@ -604,6 +605,42 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                                                    "rule_suggestions")}
                            for p in past[-(10 if weekly else 5):]],
     }
+
+
+LAB_RESULT_DAYS = 10
+
+
+def lab(runs_dir: str, day: str, weekly: bool) -> dict:
+    """The backtest lab: recent replay results every day; on Fridays also the options the
+    analyst may request (lab_requests) with the live values and allowed ranges."""
+    try:
+        import agent_replay as ar
+    except Exception:                       # noqa: BLE001 -- the briefing matters more
+        return {}
+    lab_dir = os.path.join(runs_dir, "lab")
+    since = (datetime.date.fromisoformat(day)
+             - datetime.timedelta(days=LAB_RESULT_DAYS)).isoformat()
+    keys = ("id", "source", "label", "question", "change", "from", "to", "status", "verdict",
+            "diff_pts", "live_return_pct", "variant_return_pct", "drawdown_diff_pts",
+            "reason", "error", "finished", "asked")
+    out = {"recent_results": [{k: e.get(k) for k in keys if e.get(k) is not None}
+                              for e in ar.results_since(lab_dir, since)],
+           "noise_pts": ar.NOISE_PTS}
+    if weekly:
+        try:
+            live = ar.live_settings()
+        except Exception:                   # noqa: BLE001
+            live = {}
+        out["options"] = {
+            "settings": {n: {"label": lab_, "live": live.get(n), "min": lo, "max": hi,
+                             "whole_number": integer}
+                         for n, (_m, _c, lo, hi, integer, lab_) in ar.SETTINGS.items()},
+            "fair_value": ar.FORMULAS["fair_value"], "ranking": ar.FORMULAS["ranking"],
+            "max_requests_per_week": ar.MAX_ANALYST_PER_WEEK,
+            "snapshots": len(ar.snapshot_dates(lab_dir=lab_dir)),
+            "start_cash": ar.START_CASH,
+        }
+    return out
 
 
 def main(argv=None) -> int:

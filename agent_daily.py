@@ -307,7 +307,10 @@ def main(argv=None) -> int:
                                         "--snapshot-dir", a.snapshot_dir]),
                           Step("filings", [py, "agent_filings.py", "--plan", plan_path,
                                            "--snapshot-dir", a.snapshot_dir]),
-                          Step("analyst", analyst)]
+                          Step("analyst", analyst),
+                          # Replays the analyst queued (Fridays) or the lab page left
+                          # waiting; read-only, seconds each, results in the next briefing.
+                          Step("lab", [py, "agent_replay.py", "--run-queue"])]
         run_steps(steps, log)
 
     if failed:

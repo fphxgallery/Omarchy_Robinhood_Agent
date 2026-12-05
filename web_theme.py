@@ -37,7 +37,11 @@ NAV = (("dashboard", "index.html", _icon(
             '<path d="M7 4L3 8l4 4"/><path d="M3 8h14"/><path d="M17 12l4 4-4 4"/>'
             '<path d="M21 16H7"/>'), "Trades"),
        ("runs", "runs.html", _icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
-        "Runs"))
+        "Runs"),
+       # Served by web_serve, not written to disk (2026-12-04).
+       ("lab", "lab.html", _icon('<path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.2A1.8 1.8 0 0 0 '
+                                 '6.3 21h11.4a1.8 1.8 0 0 0 1.5-2.8L14 9.5V3"/>'
+                                 '<path d="M7.5 15h9"/>'), "Lab"))
 THEME_ICON = _icon('<circle cx="12" cy="12" r="8.5"/>'
                    '<path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/>')
 

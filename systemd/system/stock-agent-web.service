@@ -1,5 +1,5 @@
 [Unit]
-Description=RH Agent: web report (read-only file server, home network)
+Description=RH Agent: web report (file server and backtest lab, home network)
 Documentation=https://github.com/fphxgallery/Omarchy_Robinhood_Agent
 After=network-online.target
 Wants=network-online.target
@@ -7,14 +7,17 @@ Wants=network-online.target
 [Service]
 User=marc
 Group=marc
-# http.server plus "Cache-Control: no-cache"; reads one directory, nothing else.
-ExecStart=/usr/bin/python3 /home/marc/ClaudeProjects/stock_agent/web_serve.py --dir /home/marc/stock_agent_runs/web --port 8080
+# http.server plus "Cache-Control: no-cache", reading one directory, and the lab page,
+# which can queue a replay. Replays read snapshots and write only under the lab directory.
+ExecStart=/usr/bin/python3 /home/marc/ClaudeProjects/stock_agent/web_serve.py --dir /home/marc/stock_agent_runs/web --port 8080 --lab-dir /home/marc/stock_agent_runs/lab
 Restart=on-failure
 RestartSec=5
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
 NoNewPrivileges=true
+# The one writable place: the lab's queue, results and log. It must exist before start.
+ReadWritePaths=/home/marc/stock_agent_runs/lab
 
 [Install]
 WantedBy=multi-user.target

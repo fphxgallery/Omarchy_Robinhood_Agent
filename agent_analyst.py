@@ -34,6 +34,7 @@ import subprocess
 import sys
 
 import agent_brief
+import agent_replay
 
 MODEL = os.environ.get("AGENT_ANALYST_MODEL", "claude-opus-5-5")
 TIMEOUT_S = 600
@@ -43,7 +44,8 @@ LOCKDOWN = ["--restricted", "--tools", "", "--strict-mcp-config",
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["headline", "observations", "watch", "questions", "rule_suggestions"],
+    "required": ["headline", "observations", "watch", "questions", "rule_suggestions",
+                 "lab_requests"],
     "properties": {
         "headline": {"type": "string", "description": "One sentence, under 120 characters."},
         "observations": {
@@ -81,6 +83,23 @@ SCHEMA = {
                                    "description": "How to check it before adopting it."},
                           "confidence": {"type": "string",
                                          "enum": ["low", "medium", "high"]}}}},
+        # Replays for the backtest lab, weekly review only (2026-12-04). Code checks every
+        # value against agent_replay's ranges and the owner's rule_decisions before queueing.
+        "lab_requests": {
+            "type": "array", "maxItems": 2,
+            "items": {"type": "object", "additionalProperties": False,
+                      "required": ["label", "question", "settings", "fair_value", "ranking"],
+                      "properties": {
+                          "label": {"type": "string", "description": "Under 80 characters."},
+                          "question": {"type": "string",
+                                       "description": "What the replay should answer."},
+                          "settings": {"type": "object", "additionalProperties": False,
+                                       "properties": {n: {"type": "number"}
+                                                      for n in agent_replay.SETTINGS}},
+                          "fair_value": {"type": "string",
+                                         "enum": list(agent_replay.FORMULAS["fair_value"])},
+                          "ranking": {"type": "string",
+                                      "enum": list(agent_replay.FORMULAS["ranking"])}}}},
     },
 }
 
@@ -138,6 +157,19 @@ owner does.
 ask the same question again, and build on them. When an answer says something is due by a \
 date (an announcement, a record date, a tender expiry), do not ask about it before that date; \
 once the date has passed with nothing in the briefing to show it, ask once.
+- lab is the backtest lab. recent_results are replays of the live planner over the saved \
+snapshots with one or more settings changed, each next to the live settings over the same \
+dates: diff_pts is the variant's return minus the live settings' return, and a difference \
+within noise_pts is noise, not evidence. Report a result you asked for in the next note, \
+plainly, whichever way it went. Replays are one stretch of market with a crude fill model; \
+treat a "better" as a reason to suggest a rule with the replay as evidence, not as proof.
+- lab_requests (weekly review only; return an empty list on other days): up to \
+lab.options.max_requests_per_week replays you want run, each a full set of choices from \
+lab.options -- settings to change (omit a setting to keep its live value) and the fair_value \
+and ranking formulas (give the live one to keep it). Ask only when a replay would answer a \
+question raised by this week's evidence; an empty list is the usual answer. Code rejects \
+values outside the ranges and anything rule_decisions has declined or scheduled for a later \
+retest. Results arrive in the next briefings' lab.recent_results.
 - rule_decisions is the owner's record of your past suggestions: adopted (now a rule), \
 declined, or tested (replayed over the snapshots and kept open; the note gives the result \
 and a retest date). Do not re-suggest a tested or declined rule before its retest date \
@@ -280,7 +312,8 @@ WEEKLY = ("This is the weekly review. Besides today's state, look across the wee
           "book against SPY and IWN, what the closed trades say about the exit rules, how "
           "often each rule bound, and from watch_scorecard which of your watch items played "
           "out and which did not. List any tested rule_decisions whose retest date is due "
-          "within the next week. This is the place for rule suggestions. Briefing:\n")
+          "within the next week. This is the place for rule suggestions and lab_requests. "
+          "Briefing:\n")
 
 
 class AnalystError(Exception):
@@ -333,6 +366,7 @@ def ask(briefing: dict, weekly: bool, *, runner=subprocess.run, model: str = MOD
     if out.get("is_error") or not isinstance(out.get("structured_output"), dict):
         raise AnalystError("no structured output: %s" % str(out.get("result"))[:200])
     note = out["structured_output"]
+    note.setdefault("lab_requests", [])     # optional in effect: a note without it still counts
     missing = [k for k in SCHEMA["required"] if k not in note]
     if missing:
         raise AnalystError("output missing %s" % missing)
@@ -345,6 +379,30 @@ def is_weekly(day: str) -> bool:
         return datetime.date.fromisoformat(day).weekday() == 4
     except ValueError:
         return False
+
+
+def queue_lab(requests: list, weekly: bool, runs_dir: str, decisions: list,
+              day: str) -> list:
+    """Queue the weekly review's lab requests; agent_replay validates and limits them.
+
+    Returns what happened to each, kept in the note so the page and the next briefing can
+    say why a request did not run. Requests on a daily note are dropped: the prompt asks
+    for them only in the weekly review.
+    """
+    if not weekly:
+        return []
+    out = []
+    for r in requests[:agent_replay.MAX_ANALYST_PER_WEEK]:
+        req = {"settings": r.get("settings") or {}, "label": r.get("label"),
+               "question": r.get("question"), "source": "analyst",
+               "formulas": {"fair_value": r.get("fair_value"), "ranking": r.get("ranking")}}
+        try:
+            rid, errors = agent_replay.enqueue(req, os.path.join(runs_dir, "lab"),
+                                               decisions=decisions, today=day)
+        except Exception as e:              # noqa: BLE001 -- the note matters more
+            rid, errors = None, [str(e)]
+        out.append({"label": r.get("label"), "id": rid, "errors": errors})
+    return out
 
 
 def main(argv=None) -> int:
@@ -369,6 +427,8 @@ def main(argv=None) -> int:
         if a.no_save:
             print(json.dumps(note, indent=1))
             return 0
+        note["lab_queued"] = queue_lab(note.get("lab_requests") or [], weekly, a.runs_dir,
+                                       briefing.get("rule_decisions") or [], day)
         run_dir = os.path.join(a.runs_dir, day)
         os.makedirs(run_dir, exist_ok=True)
         with open(os.path.join(run_dir, "briefing_%s.json" % day), "w") as fh:

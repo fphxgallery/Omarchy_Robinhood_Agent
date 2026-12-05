@@ -34,10 +34,21 @@ one runs:
 | reconcile | `portfolio_reconcile.py` | Refetches and updates `state_value.json` (cost basis, exits) |
 | news, filings, insider | `agent_news.py`, `agent_filings.py`, `agent_insider.py` | Report-only flags; they never block a trade |
 | analyst | `agent_analyst.py` | Claude, run with **no tools**, reads the day's brief and writes a briefing with questions for the owner |
+| lab | `agent_replay.py` | Runs any backtest replays waiting in the lab queue (read-only) |
 | report, notify | `agent_web.py`, `agent_notify.py` | Builds the web pages and sends a Telegram summary |
 
 Robinhood is reached through the Claude Code CLI's Robinhood connector (`claude -p`). Each
 run's payloads, plan, results and log are kept in `~/stock_agent_runs/<date>/`.
+
+**Backtest lab.** The web report's Lab page (`agent_lab.py`, served by `web_serve.py`)
+replays the live planner over every saved snapshot with other settings or formulas (target
+P/E, margin, slots, per-sector cap, estimate cut, trim, cash, rank limit; Graham fair value;
+Magic Formula with or without sector trend, or EBITDA/EV). Each replay runs next to the live
+settings over the same dates and is logged, winners and losers, in
+`~/stock_agent_runs/lab/`. A difference of 1 point or less is reported as noise. In the
+Friday review the analyst may ask for up to 2 replays; requests for anything the owner
+declined, or scheduled for a later retest in `rule_decisions.json`, are refused. The lab
+never changes a live setting: those change only in a commit.
 
 **Safety:**
 - The run skips NYSE holidays (a hand-kept list in `agent_daily.py`; extend it each
@@ -55,7 +66,7 @@ Requirements:
 ```bash
 git clone https://github.com/fphxgallery/Omarchy_Robinhood_Agent.git ~/ClaudeProjects/stock_agent
 cd ~/ClaudeProjects/stock_agent
-mkdir -p ~/stock_agent_runs/web ~/stock_agent_snapshots
+mkdir -p ~/stock_agent_runs/web ~/stock_agent_runs/lab ~/stock_agent_snapshots
 python3 -m unittest discover        # all tests should pass
 ```
 
@@ -87,7 +98,7 @@ match your machine.
 |---|---|---|
 | `stock-agent.timer` / `.service` | Mon–Fri 17:30 New York | `python3 agent_daily.py --account <ACCOUNT> --execute --yes-live` |
 | `stock-agent-authcheck.timer` / `.service` | each morning | `python3 agent_authcheck.py --account <ACCOUNT> --notify` (sends Telegram if Robinhood can't be reached) |
-| `stock-agent-web.service` | always | `python3 web_serve.py --dir ~/stock_agent_runs/web --port 8080` |
+| `stock-agent-web.service` | always | `python3 web_serve.py --dir ~/stock_agent_runs/web --port 8080 --lab-dir ~/stock_agent_runs/lab` (the lab directory is its only writable path) |
 
 Install and enable them:
 

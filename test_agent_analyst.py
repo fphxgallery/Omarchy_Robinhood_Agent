@@ -14,7 +14,7 @@ class R:
 
 
 GOOD = {"headline": "h", "observations": [], "watch": [], "questions": [],
-        "rule_suggestions": []}
+        "rule_suggestions": [], "lab_requests": []}
 
 
 class TestLockdown(unittest.TestCase):

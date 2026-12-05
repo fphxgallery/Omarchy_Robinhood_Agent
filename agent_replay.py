@@ -83,6 +83,8 @@ LIVE_FORMULAS = {"fair_value": "min_eps_pe", "ranking": "mf_trend"}
 # that changes the matching option while it is declined, or tested with a retest date still
 # ahead. The owner's lab requests are never blocked: the owner decides what to rerun.
 DECISION_MATCH = {
+    "target_pe": ("target_pe",),
+    "margin_pct": ("margin_of_safety",),
     "rank_limit": ("new_position_rank_limit",),
     "max_per_sector": ("max_per_sector",),
     "estimate_cut_pct": ("estimate-cut",),

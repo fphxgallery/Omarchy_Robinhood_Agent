@@ -627,6 +627,12 @@ def lab(runs_dir: str, day: str, weekly: bool) -> dict:
                               for e in ar.results_since(lab_dir, since)],
            "noise_pts": ar.NOISE_PTS}
     if weekly:
+        # Every finished replay, one short line each, so a result older than the daily
+        # window is not forgotten and asked for again (2026-12-04).
+        out["all_results"] = [
+            {k: e.get(k) for k in ("finished", "source", "change", "from", "to", "verdict",
+                                   "diff_pts") if e.get(k) is not None}
+            for e in ar.read_log(lab_dir) if e.get("status") == "done"]
         try:
             live = ar.live_settings()
         except Exception:                   # noqa: BLE001

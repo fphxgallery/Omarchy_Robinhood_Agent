@@ -169,7 +169,10 @@ lab.options -- settings to change (omit a setting to keep its live value) and th
 and ranking formulas (give the live one to keep it). Ask only when a replay would answer a \
 question raised by this week's evidence; an empty list is the usual answer. Code rejects \
 values outside the ranges and anything rule_decisions has declined or scheduled for a later \
-retest. Results arrive in the next briefings' lab.recent_results.
+retest. Results arrive in the next briefings' lab.recent_results. On Fridays \
+lab.all_results lists every replay ever run: do not request one that is already there (the \
+same change, whoever ran it) unless lab.options.snapshots has grown by about a third since \
+its "to" date's run, and say so when you do.
 - rule_decisions is the owner's record of your past suggestions: adopted (now a rule), \
 declined, or tested (replayed over the snapshots and kept open; the note gives the result \
 and a retest date). Do not re-suggest a tested or declined rule before its retest date \

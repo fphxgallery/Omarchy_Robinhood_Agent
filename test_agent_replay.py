@@ -194,6 +194,12 @@ class TestBlockedBy(unittest.TestCase):
         self.assertIn("2026-12-15", ar.blocked_by(req, self.DEC, "2026-12-04"))
         self.assertEqual(ar.blocked_by(req, self.DEC, "2026-12-15"), "")
 
+    def test_target_pe_record_blocks_until_retest(self):
+        dec = [{"rule": "target_pe: 12.5 vs 11, 13, 13.5, 14", "status": "tested",
+                "retest": "2027-01-15"}]
+        self.assertIn("2027-01-15", ar.blocked_by({"settings": {"target_pe": 13}}, dec,
+                                                  "2026-12-11"))
+
     def test_tested_without_a_date_and_unmatched_settings_pass(self):
         self.assertEqual(ar.blocked_by({"formulas": {"ranking": "ev_ebitda_trend"}},
                                        self.DEC, "2026-12-04"), "")

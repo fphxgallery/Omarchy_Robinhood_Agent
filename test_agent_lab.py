@@ -132,6 +132,9 @@ class TestBriefing(LabDir):
         self.assertEqual(opts["settings"]["target_pe"]["live"], 12.5)
         self.assertEqual(opts["max_requests_per_week"], ar.MAX_ANALYST_PER_WEEK)
         self.assertEqual(opts["snapshots"], len(DATES))
+        self.assertEqual([e["finished"][:10] for e in weekly["all_results"]],
+                         ["2026-12-04", "2026-11-01"])
+        self.assertNotIn("all_results", daily)
 
 
 class TestWebServe(LabDir):

@@ -96,10 +96,10 @@ class TestAnalystQueue(LabDir):
     REQ = {"label": "pe 14", "question": "q", "settings": {"target_pe": 14},
            "fair_value": "min_eps_pe", "ranking": "mf_trend"}
 
-    def test_weekly_requests_are_queued_with_their_outcome(self):
+    def test_requests_are_queued_with_their_outcome(self):
         with mock.patch.object(ar, "snapshot_dates", return_value=DATES):
             out = aa.queue_lab([self.REQ, dict(self.REQ, settings={"target_pe": 999})],
-                               True, self.runs, [], "2026-12-04")
+                               self.runs, [], "2026-12-04")
         self.assertTrue(out[0]["id"])
         self.assertIsNone(out[1]["id"])
         self.assertIn("must be", out[1]["errors"][0])
@@ -107,9 +107,19 @@ class TestAnalystQueue(LabDir):
         self.assertEqual([(r["source"], r["settings"]) for r in q],
                          [("analyst", {"target_pe": 14.0})])
 
-    def test_daily_notes_queue_nothing(self):
-        self.assertEqual(aa.queue_lab([self.REQ], False, self.runs, [], "2026-12-03"), [])
-        self.assertEqual(ar.queued(self.lab), [])
+    def test_any_day_may_ask_but_only_twice_a_week(self):
+        with mock.patch.object(ar, "snapshot_dates", return_value=DATES):
+            tue = aa.queue_lab([self.REQ], self.runs, [], "2026-12-08")
+            wed = aa.queue_lab([dict(self.REQ, settings={"target_pe": 13})], self.runs, [],
+                               "2026-12-09")
+            fri = aa.queue_lab([dict(self.REQ, settings={"target_pe": 11})], self.runs, [],
+                               "2026-12-11")
+            mon = aa.queue_lab([dict(self.REQ, settings={"target_pe": 11})], self.runs, [],
+                               "2026-12-14")
+        self.assertTrue(tue[0]["id"] and wed[0]["id"] and mon[0]["id"])
+        self.assertIsNone(fri[0]["id"])
+        self.assertIn("this week are used", fri[0]["errors"][0])
+        self.assertEqual(len(ar.queued(self.lab)), 3)
 
     def test_schema_offers_exactly_the_lab_options(self):
         props = aa.SCHEMA["properties"]["lab_requests"]["items"]["properties"]
@@ -118,23 +128,26 @@ class TestAnalystQueue(LabDir):
 
 
 class TestBriefing(LabDir):
-    def test_recent_results_daily_and_options_weekly(self):
+    def test_results_and_options_every_day(self):
         import agent_brief
         ar._append_log(self.lab, {"id": "a", "status": "done", "finished": "2026-12-04T18:00",
                                   "verdict": "better", "diff_pts": 2.0, "source": "analyst"})
         ar._append_log(self.lab, {"id": "old", "status": "done",
                                   "finished": "2026-11-01T18:00"})
-        daily = agent_brief.lab(self.runs, "2026-12-07", False)
+        daily = agent_brief.lab(self.runs, "2026-12-07")
         self.assertEqual([e["id"] for e in daily["recent_results"]], ["a"])
-        self.assertNotIn("options", daily)
-        weekly = agent_brief.lab(self.runs, "2026-12-11", True)
+        self.assertEqual(daily["options"]["requests_left_this_week"], ar.MAX_ANALYST_PER_WEEK)
+        ar._append_log(self.lab, {"id": "b", "status": "done", "source": "analyst",
+                                  "asked": "2026-12-08", "finished": "2026-12-08T18:00"})
+        weekly = agent_brief.lab(self.runs, "2026-12-11")
         opts = weekly["options"]
+        self.assertEqual(opts["requests_left_this_week"], ar.MAX_ANALYST_PER_WEEK - 1)
         self.assertEqual(opts["settings"]["target_pe"]["live"], 12.5)
         self.assertEqual(opts["max_requests_per_week"], ar.MAX_ANALYST_PER_WEEK)
         self.assertEqual(opts["snapshots"], len(DATES))
         self.assertEqual([e["finished"][:10] for e in weekly["all_results"]],
-                         ["2026-12-04", "2026-11-01"])
-        self.assertNotIn("all_results", daily)
+                         ["2026-12-04", "2026-11-01", "2026-12-08"])
+        self.assertEqual(len(daily["all_results"]), 2)
 
 
 class TestWebServe(LabDir):

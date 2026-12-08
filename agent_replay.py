@@ -498,10 +498,7 @@ def enqueue(req: dict, lab_dir: str = LAB_DIR, snaps_dates: list = None,
     clean.update(id=rid, asked=today, queued_at=datetime.datetime.now().isoformat(
         timespec="microseconds"))
     if clean["source"] == "analyst":
-        week = datetime.date.fromisoformat(today).isocalendar()[:2]
-        n = sum(1 for e in read_log(lab_dir) + queued(lab_dir)
-                if e.get("source") == "analyst" and e.get("status") != "blocked"
-                and _iso_week(e.get("asked")) == week)
+        n = analyst_used(lab_dir, today)
         why = blocked_by(clean, decisions, today)
         if not why and n >= MAX_ANALYST_PER_WEEK:
             why = "the analyst's %d replays this week are used" % MAX_ANALYST_PER_WEEK
@@ -511,6 +508,14 @@ def enqueue(req: dict, lab_dir: str = LAB_DIR, snaps_dates: list = None,
     os.makedirs(os.path.join(lab_dir, "queue"), exist_ok=True)
     _write_json(os.path.join(lab_dir, "queue", rid + ".json"), clean)
     return rid, []
+
+
+def analyst_used(lab_dir: str, today: str) -> int:
+    """The analyst's replays queued or run in today's ISO week (blocked ones don't count)."""
+    week = datetime.date.fromisoformat(today).isocalendar()[:2]
+    return sum(1 for e in read_log(lab_dir) + queued(lab_dir)
+               if e.get("source") == "analyst" and e.get("status") != "blocked"
+               and _iso_week(e.get("asked")) == week)
 
 
 def _iso_week(day):

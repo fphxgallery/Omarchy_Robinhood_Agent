@@ -597,7 +597,7 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                              if t in names},
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],
-        "lab": lab(runs_dir, day, weekly),
+        "lab": lab(runs_dir, day),
         "owner_answers": owner_answers(runs_dir, day),
         **_memory(past, day, snapshot_dir, ledger,
                    set(names) | {c["ticker"] for c in cands if c.get("ticker")}, weekly),
@@ -610,9 +610,10 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
 LAB_RESULT_DAYS = 10
 
 
-def lab(runs_dir: str, day: str, weekly: bool) -> dict:
-    """The backtest lab: recent replay results every day; on Fridays also the options the
-    analyst may request (lab_requests) with the live values and allowed ranges."""
+def lab(runs_dir: str, day: str) -> dict:
+    """The backtest lab: recent replay results, every replay run so far, and the options the
+    analyst may request (lab_requests) with the live values and allowed ranges. All of it
+    daily since 2026-12-08, when the analyst could ask on any day, not only Fridays."""
     try:
         import agent_replay as ar
     except Exception:                       # noqa: BLE001 -- the briefing matters more
@@ -626,26 +627,27 @@ def lab(runs_dir: str, day: str, weekly: bool) -> dict:
     out = {"recent_results": [{k: e.get(k) for k in keys if e.get(k) is not None}
                               for e in ar.results_since(lab_dir, since)],
            "noise_pts": ar.NOISE_PTS}
-    if weekly:
-        # Every finished replay, one short line each, so a result older than the daily
-        # window is not forgotten and asked for again (2026-12-04).
-        out["all_results"] = [
-            {k: e.get(k) for k in ("finished", "source", "change", "from", "to", "verdict",
-                                   "diff_pts") if e.get(k) is not None}
-            for e in ar.read_log(lab_dir) if e.get("status") == "done"]
-        try:
-            live = ar.live_settings()
-        except Exception:                   # noqa: BLE001
-            live = {}
-        out["options"] = {
-            "settings": {n: {"label": lab_, "live": live.get(n), "min": lo, "max": hi,
-                             "whole_number": integer}
-                         for n, (_m, _c, lo, hi, integer, lab_) in ar.SETTINGS.items()},
-            "fair_value": ar.FORMULAS["fair_value"], "ranking": ar.FORMULAS["ranking"],
-            "max_requests_per_week": ar.MAX_ANALYST_PER_WEEK,
-            "snapshots": len(ar.snapshot_dates(lab_dir=lab_dir)),
-            "start_cash": ar.START_CASH,
-        }
+    # Every finished replay, one short line each, so a result older than the recent
+    # window is not forgotten and asked for again (2026-12-04).
+    out["all_results"] = [
+        {k: e.get(k) for k in ("finished", "source", "change", "from", "to", "verdict",
+                               "diff_pts") if e.get(k) is not None}
+        for e in ar.read_log(lab_dir) if e.get("status") == "done"]
+    try:
+        live = ar.live_settings()
+    except Exception:                   # noqa: BLE001
+        live = {}
+    out["options"] = {
+        "settings": {n: {"label": lab_, "live": live.get(n), "min": lo, "max": hi,
+                         "whole_number": integer}
+                     for n, (_m, _c, lo, hi, integer, lab_) in ar.SETTINGS.items()},
+        "fair_value": ar.FORMULAS["fair_value"], "ranking": ar.FORMULAS["ranking"],
+        "max_requests_per_week": ar.MAX_ANALYST_PER_WEEK,
+        "requests_left_this_week": max(
+            0, ar.MAX_ANALYST_PER_WEEK - ar.analyst_used(lab_dir, day)),
+        "snapshots": len(ar.snapshot_dates(lab_dir=lab_dir)),
+        "start_cash": ar.START_CASH,
+    }
     return out
 
 

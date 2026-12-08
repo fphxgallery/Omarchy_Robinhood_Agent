@@ -45,8 +45,8 @@ replays the live planner over every saved snapshot with other settings or formul
 P/E, margin, slots, per-sector cap, estimate cut, trim, cash, rank limit; Graham fair value;
 Magic Formula with or without sector trend, or EBITDA/EV). Each replay runs next to the live
 settings over the same dates and is logged, winners and losers, in
-`~/stock_agent_runs/lab/`. A difference of 1 point or less is reported as noise. In the
-Friday review the analyst may ask for up to 2 replays; requests for anything the owner
+`~/stock_agent_runs/lab/`. A difference of 1 point or less is reported as noise. Any day's
+note may ask for replays, up to 2 a week (Monday to Sunday); requests for anything the owner
 declined, or scheduled for a later retest in `rule_decisions.json`, are refused. The lab
 never changes a live setting: those change only in a commit.
 

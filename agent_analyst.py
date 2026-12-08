@@ -83,7 +83,8 @@ SCHEMA = {
                                    "description": "How to check it before adopting it."},
                           "confidence": {"type": "string",
                                          "enum": ["low", "medium", "high"]}}}},
-        # Replays for the backtest lab, weekly review only (2026-12-04). Code checks every
+        # Replays for the backtest lab (2026-12-04; any day since 2026-12-08, two a week).
+        # Code checks every
         # value against agent_replay's ranges and the owner's rule_decisions before queueing.
         "lab_requests": {
             "type": "array", "maxItems": 2,
@@ -163,14 +164,16 @@ dates: diff_pts is the variant's return minus the live settings' return, and a d
 within noise_pts is noise, not evidence. Report a result you asked for in the next note, \
 plainly, whichever way it went. Replays are one stretch of market with a crude fill model; \
 treat a "better" as a reason to suggest a rule with the replay as evidence, not as proof.
-- lab_requests (weekly review only; return an empty list on other days): up to \
-lab.options.max_requests_per_week replays you want run, each a full set of choices from \
+- lab_requests (any day): replays you want run, at most \
+lab.options.requests_left_this_week of them (the week's allowance is \
+lab.options.max_requests_per_week, Monday to Sunday), each a full set of choices from \
 lab.options -- settings to change (omit a setting to keep its live value) and the fair_value \
 and ranking formulas (give the live one to keep it). Ask only when a replay would answer a \
-question raised by this week's evidence; an empty list is the usual answer. Code rejects \
+question raised by the evidence in front of you; an empty list is the usual answer, and \
+one good question this week beats two hasty ones. Code rejects \
 values outside the ranges and anything rule_decisions has declined or scheduled for a later \
-retest. Results arrive in the next briefings' lab.recent_results. On Fridays \
-lab.all_results lists every replay ever run: do not request one that is already there (the \
+retest. Results arrive in the next briefings' lab.recent_results. lab.all_results lists \
+every replay ever run: do not request one that is already there (the \
 same change, whoever ran it) unless lab.options.snapshots has grown by about a third since \
 its "to" date's run, and say so when you do.
 - rule_decisions is the owner's record of your past suggestions: adopted (now a rule), \
@@ -315,7 +318,7 @@ WEEKLY = ("This is the weekly review. Besides today's state, look across the wee
           "book against SPY and IWN, what the closed trades say about the exit rules, how "
           "often each rule bound, and from watch_scorecard which of your watch items played "
           "out and which did not. List any tested rule_decisions whose retest date is due "
-          "within the next week. This is the place for rule suggestions and lab_requests. "
+          "within the next week. This is the place for rule suggestions. "
           "Briefing:\n")
 
 
@@ -384,16 +387,13 @@ def is_weekly(day: str) -> bool:
         return False
 
 
-def queue_lab(requests: list, weekly: bool, runs_dir: str, decisions: list,
-              day: str) -> list:
-    """Queue the weekly review's lab requests; agent_replay validates and limits them.
+def queue_lab(requests: list, runs_dir: str, decisions: list, day: str) -> list:
+    """Queue the note's lab requests; agent_replay validates them and keeps the analyst to
+    MAX_ANALYST_PER_WEEK a week. Any note may ask since 2026-12-08 (Fridays only before).
 
     Returns what happened to each, kept in the note so the page and the next briefing can
-    say why a request did not run. Requests on a daily note are dropped: the prompt asks
-    for them only in the weekly review.
+    say why a request did not run.
     """
-    if not weekly:
-        return []
     out = []
     for r in requests[:agent_replay.MAX_ANALYST_PER_WEEK]:
         req = {"settings": r.get("settings") or {}, "label": r.get("label"),
@@ -430,7 +430,7 @@ def main(argv=None) -> int:
         if a.no_save:
             print(json.dumps(note, indent=1))
             return 0
-        note["lab_queued"] = queue_lab(note.get("lab_requests") or [], weekly, a.runs_dir,
+        note["lab_queued"] = queue_lab(note.get("lab_requests") or [], a.runs_dir,
                                        briefing.get("rule_decisions") or [], day)
         run_dir = os.path.join(a.runs_dir, day)
         os.makedirs(run_dir, exist_ok=True)

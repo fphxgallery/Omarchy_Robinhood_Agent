@@ -85,13 +85,19 @@ def bench_closes(payload: dict, day: str = None) -> dict:
     today's close. So: the official close if it is dated `day`, else the last trade if it
     printed on `day`, else nothing. A stale close would put yesterday's benchmark next to
     today's book and misstate both days.
+
+    The name comes from the result itself, then its quote. On 2026-12-07 the broker
+    labelled IWN's close block "SPY", and taking the name from there wrote IWN's price
+    over SPY's; a close block whose own label disagrees is now ignored.
     """
     out = {}
     for r in ((payload or {}).get("data") or payload or {}).get("results") or []:
         c, q = r.get("close") or {}, r.get("quote") or {}
-        sym = c.get("symbol") or q.get("symbol")
+        sym = r.get("symbol") or q.get("symbol") or c.get("symbol")
         if sym not in BENCHMARKS:
             continue
+        if c.get("symbol") and c["symbol"] != sym:
+            c = {}
         price = None
         if c.get("price") and (day is None or c.get("date") == day):
             price = c["price"]

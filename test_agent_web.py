@@ -336,6 +336,22 @@ class TestBenchmarks(unittest.TestCase):
         self.assertEqual(aw.bench_closes(q, "2026-10-06"), {"SPY": 779.14})
         self.assertEqual(aw.bench_closes(q, "2026-10-05"), {"SPY": 774.83})
 
+    def test_a_mislabelled_close_block_cannot_overwrite_another_benchmark(self):
+        """The 2026-12-07 run: IWN's close block said "SPY"; IWN's 205.10 replaced SPY."""
+        q = {"data": {"results": [
+            {"symbol": "SPY",
+             "close": {"symbol": "SPY", "date": "2026-12-04", "price": "728.08"},
+             "quote": {"symbol": "SPY", "last_trade_price": "721.10",
+                       "venue_last_trade_time": "2026-12-07T20:59:59Z"}},
+            {"symbol": "IWN",
+             "close": {"symbol": "SPY", "date": "2026-12-04", "price": "207.74"},
+             "quote": {"symbol": "IWN", "last_trade_price": "205.10",
+                       "venue_last_trade_time": "2026-12-07T20:59:59Z"}}]}}
+        self.assertEqual(aw.bench_closes(q, "2026-12-07"), {"SPY": 721.10, "IWN": 205.10})
+        # Even a close dated today is not trusted under the wrong label.
+        q["data"]["results"][1]["close"]["date"] = "2026-12-07"
+        self.assertEqual(aw.bench_closes(q, "2026-12-07"), {"SPY": 721.10, "IWN": 205.10})
+
     def test_nothing_from_today_records_nothing(self):
         q = {"data": {"results": [{
             "close": {"symbol": "SPY", "date": "2026-10-05", "price": "774.83"},

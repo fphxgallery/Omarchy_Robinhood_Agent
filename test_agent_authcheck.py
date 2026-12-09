@@ -1,3 +1,5 @@
+import io
+from contextlib import redirect_stdout
 import unittest
 from unittest import mock
 
@@ -52,7 +54,20 @@ class TestMain(unittest.TestCase):
     def setUp(self):
         import os
         import tempfile
-        self.status = os.path.join(tempfile.mkdtemp(), "web", "auth.json")
+        self.dir = tempfile.mkdtemp()
+        self.status = os.path.join(self.dir, "web", "auth.json")
+        self.creds = os.path.join(self.dir, "credentials.json")
+        p = mock.patch.object(ac, "CREDENTIALS", self.creds)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _creds(self, days):
+        import json
+        import time
+        with open(self.creds, "w") as fh:
+            json.dump({"claudeAiOauth": {"accessToken": "secret", "refreshToken": "secret",
+                                         "refreshTokenExpiresAt":
+                                             (time.time() + days * 86400) * 1000}}, fh)
 
     def _saved(self):
         import json
@@ -85,6 +100,37 @@ class TestMain(unittest.TestCase):
                                       "--status-file", self.status]), 0)
             s.assert_not_called()
         self.assertIs(self._saved()["ok"], True)
+
+    def test_a_sign_in_ending_within_three_days_warns(self):
+        self._creds(2.5)
+        sent = []
+        out = io.StringIO()
+        with mock.patch.object(ac, "check", return_value=(True, "ok")), \
+                mock.patch("agent_notify.send", side_effect=sent.append), \
+                redirect_stdout(out):
+            self.assertEqual(ac.main(["--account", "1", "--any-day", "--notify",
+                                      "--status-file", self.status]), 0)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("sign-in ending soon", sent[0])
+        self.assertIn("in 2 days", sent[0])
+        self.assertNotIn("secret", sent[0] + out.getvalue())
+        self.assertTrue(self._saved()["signin_expires"])
+
+    def test_a_sign_in_with_weeks_left_stays_quiet(self):
+        self._creds(20)
+        with mock.patch.object(ac, "check", return_value=(True, "ok")), \
+                mock.patch("agent_notify.send") as s, redirect_stdout(io.StringIO()):
+            ac.main(["--account", "1", "--any-day", "--notify", "--status-file", self.status])
+            s.assert_not_called()
+
+    def test_expiry_wording(self):
+        import datetime
+        now = datetime.datetime(2027, 1, 4, 8, 0).astimezone()
+        self.assertEqual(ac.expiry_warning(None, now), "")
+        self.assertEqual(ac.expiry_warning(now + datetime.timedelta(days=4), now), "")
+        self.assertIn("in 3 days", ac.expiry_warning(now + datetime.timedelta(days=3), now))
+        self.assertIn("expired", ac.expiry_warning(now - datetime.timedelta(hours=1), now))
+        self.assertIsNone(ac.signin_expires(self.creds))      # no file: no date, no error
 
     def test_connector_failure_is_not_a_sign_out(self):
         with mock.patch.object(ac, "check", return_value=(False, "CONNECTOR: timeout")):

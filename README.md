@@ -97,7 +97,7 @@ match your machine.
 | Unit | Runs | Command |
 |---|---|---|
 | `stock-agent.timer` / `.service` | Mon–Fri 17:30 New York | `python3 agent_daily.py --account <ACCOUNT> --execute --yes-live` |
-| `stock-agent-authcheck.timer` / `.service` | each morning | `python3 agent_authcheck.py --account <ACCOUNT> --notify` (sends Telegram if Robinhood can't be reached) |
+| `stock-agent-authcheck.timer` / `.service` | each morning | `python3 agent_authcheck.py --account <ACCOUNT> --notify` (sends Telegram if Robinhood can't be reached, or when the Claude sign-in ends within 3 days; it lasts about 29 days from `claude auth login`) |
 | `stock-agent-web.service` | always | `python3 web_serve.py --dir ~/stock_agent_runs/web --port 8080 --lab-dir ~/stock_agent_runs/lab` (the lab directory is its only writable path) |
 
 Install and enable them:

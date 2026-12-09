@@ -93,10 +93,53 @@ def message(detail: str) -> str:
                an._esc(detail)))
 
 
+CREDENTIALS = "~/.claude/.credentials.json"
+WARN_DAYS = 3
+
+
+def signin_expires(path: str = None):
+    """When the sign-in itself runs out: the refresh token's expiry, as an aware datetime,
+    or None when the file or the field is missing. Only that one field is read; the
+    tokens are never touched or printed.
+
+    Claude refreshes its short access token on its own, but the refresh token has a fixed
+    end (about 29 days after `claude auth login` -- the 2026-12-09 login gave 2027-01-07),
+    and past it only a new login works. That is what lapsed on 2026-12-09.
+    """
+    import json
+    import os
+    try:
+        with open(os.path.expanduser(path or CREDENTIALS)) as fh:
+            ms = json.load(fh)["claudeAiOauth"]["refreshTokenExpiresAt"]
+        return datetime.datetime.fromtimestamp(ms / 1000).astimezone()
+    except Exception:                       # noqa: BLE001 -- no date is not a failure
+        return None
+
+
+def expiry_warning(expires, now=None) -> str:
+    """A one-line warning when the sign-in ends within WARN_DAYS, else ''."""
+    if not expires:
+        return ""
+    now = now or datetime.datetime.now().astimezone()
+    left = expires - now
+    if left > datetime.timedelta(days=WARN_DAYS):
+        return ""
+    when = expires.strftime("%a %b %-d %H:%M %Z")
+    if left.total_seconds() <= 0:
+        return "Claude's sign-in expired %s." % when
+    return ("Claude's sign-in expires %s (in %s). Run `claude auth login` on the VM "
+            "(ssh omarchy) before then." % (when, _span(left)))
+
+
+def _span(left) -> str:
+    hours = int(left.total_seconds() // 3600)
+    return "%d hours" % hours if hours < 48 else "%d days" % (hours // 24)
+
+
 STATUS_FILE = "~/stock_agent_runs/web/auth.json"
 
 
-def save_status(path: str, ok: bool, detail: str, now=None) -> None:
+def save_status(path: str, ok: bool, detail: str, now=None, expires=None) -> None:
     """The check's result where the web pages can read it: a failure turns their mode
     pill red within a page refresh. Never raises -- the check's exit code is what counts."""
     import json
@@ -107,7 +150,8 @@ def save_status(path: str, ok: bool, detail: str, now=None) -> None:
         when = now or datetime.datetime.now().astimezone()
         data = {"ok": ok, "signin": detail.startswith("SIGN-IN"), "detail": detail,
                 "fix": "" if ok else fix_for(detail),
-                "checked": when.strftime("%a %b %-d %H:%M %Z")}
+                "checked": when.strftime("%a %b %-d %H:%M %Z"),
+                "signin_expires": expires.isoformat(timespec="minutes") if expires else None}
         tmp = path + ".tmp"
         with open(tmp, "w") as fh:
             json.dump(data, fh)
@@ -135,9 +179,24 @@ def main(argv=None) -> int:
             return 0
     ok, detail = check(a.account)
     print("auth: %s -- %s" % ("ok" if ok else "FAILED", detail))
+    expires = signin_expires()
+    if expires:
+        print("auth: sign-in good until %s" % expires.strftime("%a %b %-d %H:%M %Z"))
     if a.status_file:
-        save_status(a.status_file, ok, detail)
+        save_status(a.status_file, ok, detail, expires=expires)
     if ok:
+        # A working sign-in can still be days from its end (2026-12-09): say so early,
+        # every morning from WARN_DAYS out, until a new login moves the date.
+        warn = expiry_warning(expires)
+        if warn:
+            print("auth: " + warn)
+            if a.notify:
+                try:
+                    import agent_notify
+                    agent_notify.send("<b>RH Agent: sign-in ending soon</b>\n"
+                                      + agent_notify._esc(warn))
+                except Exception as e:      # noqa: BLE001
+                    print("auth: could not send Telegram: %s" % e, file=sys.stderr)
         return 0
     print("auth: " + fix_for(detail))
     if a.notify:

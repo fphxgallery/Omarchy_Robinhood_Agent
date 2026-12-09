@@ -123,15 +123,23 @@ def parse_news(html: str, ticker: str) -> list:
     return out
 
 
-def flags(headline: str, company: str = "") -> list:
+def flags(headline: str, company: str = "", ticker: str = "") -> list:
     """The red-flag kinds a headline matches, plus 'takeover', in a stable order.
 
     `company` is the name of the stock whose page carried the headline. A tender offer
     reads the same from both sides; when this company is named before the offer it is
     the bidder ("Copart Extends Tender Offer For ACV" on Copart's page) and not a target.
+
+    A stock's page also carries headlines about its customers and suppliers: on
+    2026-12-08 SMCI's page had "NVIDIA misses filing deadline as investigation widens",
+    and SMCI showed Nvidia's investigation and late filing as its own. So when the
+    company is known, a headline that names neither it nor its ticker gets no flags.
+    Every flagged headline in the ledger that day that was about the stock named it.
     """
     h = headline.lower()
     if re.search(ROUNDUP, h):
+        return []
+    if company and not names(headline, company, ticker):
         return []
     out = []
     for k, rx in RED.items():
@@ -146,6 +154,22 @@ def flags(headline: str, company: str = "") -> list:
         if not (name and tender > 0 and re.search(r"\b%s\b" % re.escape(name), h[:tender])):
             out.append("takeover")
     return out
+
+
+def names(headline: str, company: str, ticker: str = "") -> bool:
+    """Whether the headline names the company: its first word ("Heritage"), its first
+    two run together ("Supermicro" for Super Micro Computer) or its ticker in capitals."""
+    h = headline.lower()
+    words = _words(company)
+    keys = words[:1] + (["".join(words[:2])] if len(words) > 1 else [])
+    if any(re.search(r"\b%s\b" % re.escape(k), h) for k in keys if k):
+        return True
+    return bool(ticker) and bool(re.search(r"\b%s\b" % re.escape(ticker.upper()), headline))
+
+
+def _words(company: str) -> list:
+    return [w for w in re.findall(r"[a-z0-9&]+", (company or "").lower())
+            if w not in ("the", "inc", "corp", "co", "plc", "ltd")]
 
 
 def _first_word(company: str) -> str:
@@ -178,7 +202,12 @@ def update_ledger(path: str, items: list, today: str) -> dict:
     for it in items:
         rows = led.setdefault(it["ticker"], [])
         if not any(r["when"] == it["when"] and r["headline"] == it["headline"] for r in rows):
-            rows.append(dict(it, flags=flags(it["headline"], it.get("company", ""))))
+            rows.append(dict(it))
+    # Flags are worked out again for every row, so a change to the patterns reaches
+    # headlines already in the ledger (the SMCI/Nvidia fix, 2026-12-08).
+    for t, rows in led.items():
+        for r in rows:
+            r["flags"] = flags(r["headline"], r.get("company", ""), t)
     for t in list(led):
         led[t] = sorted((r for r in led[t] if r["when"][:10] >= cutoff),
                         key=lambda r: r["when"], reverse=True)

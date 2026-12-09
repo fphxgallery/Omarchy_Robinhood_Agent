@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for agent_news: the headline table, keyword flags, the ledger, and summaries."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -86,6 +87,35 @@ class TestFlags(unittest.TestCase):
         h = "Copart Extends $10.50-Per-Share Tender Offer For ACV"
         self.assertEqual(an.flags(h, "Copart Inc"), [])
         self.assertEqual(an.flags(h, "ACV Auctions Inc"), ["takeover"])
+
+    def test_a_headline_about_another_company_flags_nothing(self):
+        # SMCI's page, 2026-12-08: Nvidia's troubles showed up as SMCI's red flags.
+        smci = "Super Micro Computer Inc"
+        self.assertEqual(an.flags("NVIDIA misses filing deadline as investigation widens",
+                                  smci, "SMCI"), [])
+        self.assertEqual(an.flags("Nvidia delays quarterly filing, citing CEO Jensen "
+                                  "Huang's affairs with employees", smci, "SMCI"), [])
+        self.assertEqual(an.flags("Super Micro delays annual report filing", smci, "SMCI"),
+                         ["late filing"])
+        self.assertEqual(an.flags("Supermicro faces DOJ probe", smci, "SMCI"),
+                         ["investigation"])
+        self.assertEqual(an.flags("SMCI shares slide on DOJ probe", smci, "SMCI"),
+                         ["investigation"])
+        # No company known (old rows, tests): flag on the words alone, as before.
+        self.assertEqual(an.flags("NVIDIA misses filing deadline as investigation widens"),
+                         ["investigation"])
+
+    def test_ledger_rows_are_flagged_again_on_every_update(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, an.LEDGER)
+            with open(p, "w") as fh:
+                json.dump({"SMCI": [{"ticker": "SMCI", "when": "2026-12-07T09:00",
+                                     "headline": "NVIDIA misses filing deadline as "
+                                                 "investigation widens",
+                                     "company": "Super Micro Computer Inc",
+                                     "flags": ["investigation"]}]}, fh)
+            led = an.update_ledger(p, [], "2026-12-08")
+        self.assertEqual(led["SMCI"][0]["flags"], [])
 
     def test_company_name_from_the_page_title(self):
         self.assertEqual(an.company_name(

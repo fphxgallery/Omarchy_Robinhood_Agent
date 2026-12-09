@@ -77,11 +77,16 @@ NOT_TAKEOVER = (
     # Debt tenders (Smith & Nephew, 2026-09).
     r"\btender offer for .{0,30}(bonds|notes|debentures)\b|"
     # A deal that is off, or only talked about (PayPal, 2026-08/09; mining pieces).
-    r"\b(rejects?|abandon(s|ed)?|falls? apart|walks? away|scrap(s|ped)?|talks?|rumou?rs?|"
+    # "...weighed a US$1 trillion SK Hynix buyout before backing off" (2026-11-22).
+    r"\b(rejects?|abandon(s|ed)?|falls? apart|walks? away|back(s|ed|ing)? off|"
+    r"scrap(s|ped)?|talks?|rumou?rs?|"
     r"reportedly|could be|priced for|speculation)\b")
 # Market round-ups name many tickers; whatever they say belongs to someone else.
 ROUNDUP = (r"\b(pre-?market|after-?hours|midday|stock market) movers\b|\bstocks? (moving|to watch)"
            r"\b|\btop (gainers|losers|movers)\b|\bwall street'?s top analyst calls\b")
+# Three or more tickers in a row ("NVDA, AMD, MU, SMCI Slide Overnight", 2026-12-02) is a
+# round-up too. Matched on the headline as written: tickers are in capitals.
+TICKER_LIST = r"\b[A-Z]{1,5}(?:, ?(?:and )?[A-Z]{1,5}){2,}\b"
 
 _TABLE = re.compile(r'id="news-table"(.*?)</table>', re.S)
 _ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S)
@@ -137,7 +142,7 @@ def flags(headline: str, company: str = "", ticker: str = "") -> list:
     Every flagged headline in the ledger that day that was about the stock named it.
     """
     h = headline.lower()
-    if re.search(ROUNDUP, h):
+    if re.search(ROUNDUP, h) or re.search(TICKER_LIST, headline):
         return []
     if company and not names(headline, company, ticker):
         return []

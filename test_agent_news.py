@@ -105,6 +105,17 @@ class TestFlags(unittest.TestCase):
         self.assertEqual(an.flags("NVIDIA misses filing deadline as investigation widens"),
                          ["investigation"])
 
+    def test_ticker_lists_and_backed_off_deals_flag_nothing(self):
+        self.assertEqual(an.flags("NVDA, AMD, MU, SMCI Slide Overnight: Retail Weighs DOJs "
+                                  "Move To Subpoena Nvidia In China Chip-Smuggling Probes",
+                                  "Super Micro Computer Inc", "SMCI"), [])
+        self.assertEqual(an.flags("Why SoftBank weighed a US$1 trillion SK Hynix buyout "
+                                  "before backing off", "SK Hynix Inc ADR", "SKHY"), [])
+        # Two tickers are not a round-up; capitals in prose are not tickers.
+        self.assertEqual(an.flags("SMCI, NVDA face DOJ probe", "Super Micro Computer Inc",
+                                  "SMCI"), ["investigation"])
+        self.assertEqual(an.flags("SEC opens probe into Acme"), ["investigation"])
+
     def test_ledger_rows_are_flagged_again_on_every_update(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, an.LEDGER)

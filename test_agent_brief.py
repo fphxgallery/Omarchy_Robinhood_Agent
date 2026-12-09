@@ -121,6 +121,24 @@ class TestOwnerAnswers(unittest.TestCase):
         self.assertEqual(ab.owner_answers(tempfile.mkdtemp(), "2026-10-13"), [])
 
 
+class TestWeights(unittest.TestCase):
+    def test_holding_value_and_share_of_slot(self):
+        w = ab.weight({"shares": 28, "price": 23.14, "target_total": 631.84})
+        self.assertEqual(w["value"], 647.92)
+        self.assertEqual(w["pct_of_slot"], 102.5)
+        self.assertEqual(w["trim_at_value"], round(631.84 * (1 + av.TRIM_OVER_PCT / 100), 2))
+        self.assertEqual(ab.weight({"shares": 1, "price": None, "target_total": 5}), {})
+        self.assertEqual(ab.weight({"shares": 1, "price": 2, "target_total": 0}), {})
+
+    def test_cash_against_its_target(self):
+        a = ab.account({"account_value": 16627.29, "cash": 3004.72, "spendable": 2169.85,
+                        "slot": 631.84})
+        self.assertEqual(a["cash_pct"], 18.1)
+        self.assertEqual(a["cash_target"], round(16627.29 * av.CASH_TARGET_PCT / 100, 2))
+        self.assertAlmostEqual(a["cash_over_target"], 3004.72 - a["cash_target"], places=1)
+        self.assertNotIn("cash_pct", ab.account({"account_value": None, "cash": 1}))
+
+
 class TestPendingBuys(unittest.TestCase):
     def test_new_names_waiting_get_holding_detail(self):
         plan = {"positions": [{"ticker": "TNK"}],

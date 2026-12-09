@@ -273,6 +273,7 @@ def holdings(plan: dict, by: dict, prior_by: dict, asof: str = None,
         h = {k: b.get(k) for k in ("ticker", "shares", "avg_price", "price", "buy_below", "fair",
                                     "runway_pct", "pnl_pct", "target_total", "remaining",
                                     "sector", "industry", "industry_group")}
+        h.update(weight(b))
         h["snapshot"] = {k: row.get(k) for k in HOLDING_FIELDS}
         h["changed_since_prior_snapshot"] = {
             k: [old.get(k), row.get(k)] for k in DELTA_FIELDS
@@ -288,6 +289,35 @@ def holdings(plan: dict, by: dict, prior_by: dict, asof: str = None,
         h["rule_state"] = {k: b[k] for k in WATCH_FIELDS
                            if b.get(k) is not None and b.get(k) is not False}
         out.append(h)
+    return out
+
+
+def weight(b: dict) -> dict:
+    """A holding against its equal-weight slot, worked out here so the analyst does not
+    multiply 25 pairs of numbers (2026-12-09): value at today's price, that value as a %
+    of the slot, and the value at which a trim starts."""
+    try:
+        value = float(b["shares"]) * float(b["price"])
+        target = float(b["target_total"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if target <= 0:
+        return {}
+    return {"value": round(value, 2), "pct_of_slot": round(value / target * 100, 1),
+            "trim_at_value": round(target * (1 + av.TRIM_OVER_PCT / 100), 2)}
+
+
+def account(plan: dict) -> dict:
+    """The plan's account numbers plus cash against the cash target (2026-12-09)."""
+    out = {k: plan.get(k) for k in ("account_value", "cash", "spendable", "slot")}
+    try:
+        value, cash = float(out["account_value"]), float(out["cash"])
+    except (TypeError, ValueError):
+        return out
+    if value > 0:
+        target = value * av.CASH_TARGET_PCT / 100
+        out.update(cash_pct=round(cash / value * 100, 1), cash_target=round(target, 2),
+                   cash_over_target=round(cash - target, 2))
     return out
 
 
@@ -566,7 +596,7 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
         "date": day, "mode": "live" if live else "dry run",
         "snapshot": asof, "prior_snapshot": prior_asof,
         "rules": rules(),
-        "account": {k: plan.get(k) for k in ("account_value", "cash", "spendable", "slot")},
+        "account": account(plan),
         "since_last_run": since,
         "today": {"orders": plan.get("items") or [], "refusals": plan.get("refusals") or [],
                   "notes": plan.get("notes") or [],

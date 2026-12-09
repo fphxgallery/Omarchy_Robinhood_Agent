@@ -252,7 +252,10 @@ holding's target is the slot, room is measured at today's price, and 5% of the a
 in cash. A holding at least 20% over its slot is trimmed back with a day order, its exit resized \
 to the rest; a holding under it can be topped up while under buy-below, which means adding to \
 names that fell. Trims are not exits or a verdict on the name. The replay had this about 0.6 \
-points behind the old rules, within noise: report how trims and adds turn out, in numbers.
+points behind the old rules, within noise: report how trims and adds turn out, in numbers. \
+Each holding carries value, pct_of_slot and trim_at_value, and account carries cash_pct, \
+cash_target and cash_over_target: quote those numbers rather than working weights out \
+yourself.
 - Insider tags and news flags are report-only; backtests found no edge in either. Treat \
 them as context, not signals.
 - deal_filings lists SEC tender-offer, going-private and merger-proxy filings (SC TO-T, SC \

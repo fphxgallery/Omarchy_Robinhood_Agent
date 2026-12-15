@@ -114,7 +114,7 @@ class TestCollect(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], [T["chains"], T["instruments"], T["quotes"]])
         self.assertEqual(calls[1][1], {"chain_symbol": "MMS", "expiration_dates": "2027-01-15",
                                        "type": "put"})
-        self.assertEqual(calls[2][1], {"instrument_ids": ["id-60.0"]})
+        self.assertEqual(calls[2][1], {"instrument_ids": ["id-60.0", "id-55.0"]})
 
     def test_instrument_pages_are_followed(self):
         def pages(args):
@@ -145,6 +145,113 @@ class TestCollect(unittest.TestCase):
         self.assertIn("not checked", out[-1]["note"])
 
 
+SQ = {"instrument_id": "s", "bid_price": "1.60", "ask_price": "2.50", "mark_price": "2.05",
+      "open_interest": 57}
+LQ = {"instrument_id": "l", "bid_price": "0.30", "ask_price": "0.70"}
+
+
+def usable_line(ticker="GRBK"):
+    r = ao.line(ticker, 50.14, 597.18, inst(50.0, "s"), SQ, "2027-01-15", 31)
+    r["spread"] = ao.spread(inst(50.0, "s"), SQ, inst(45.0, "l"), LQ)
+    return r
+
+
+class TestSpread(unittest.TestCase):
+    def test_priced_at_mids_with_natural_beside(self):
+        sp = usable_line()["spread"]
+        self.assertEqual(sp["credit_mid"], 1.55)          # 2.05 - 0.50
+        self.assertEqual(sp["credit_natural"], 0.9)       # 1.60 - 0.70
+        self.assertEqual(sp["max_loss"], 345.0)           # (5 - 1.55) x 100
+        self.assertEqual(sp["width"], 5.0)
+
+    def test_next_lower_strike(self):
+        short = inst(50.0)
+        got = ao.next_lower([inst(40.0), short, inst(45.0), inst(55.0)], short)
+        self.assertEqual(got["strike_price"], "45.0000")
+
+    def test_usable_rules(self):
+        self.assertIsNone(ao.usable(usable_line(), 597.18))
+        thin = dict(usable_line(), open_interest=3)
+        self.assertIn("open interest", ao.usable(thin, 597.18))
+        self.assertIn("more than a slot", ao.usable(usable_line(), 300))
+        wide = dict(usable_line(), ask=4.0)
+        self.assertIn("wider than", ao.usable(wide, 597.18))
+
+
+class TestPaperLedger(unittest.TestCase):
+    def quotes(self, short_mid, long_mid):
+        def caller(tool, args):
+            res = [{"quote": {"instrument_id": "s", "bid_price": str(short_mid - 0.05),
+                              "ask_price": str(short_mid + 0.05)}},
+                   {"quote": {"instrument_id": "l", "bid_price": str(max(long_mid - 0.05, 0)),
+                              "ask_price": str(long_mid + 0.05)}}]
+            return {"data": {"results": res}}
+        return caller
+
+    def opened(self):
+        led = {"spreads": []}
+        ao.open_new(led, [usable_line()], "2026-12-15", 597.18, 1800, log=lambda s: None)
+        return led
+
+    def test_opens_one_per_name_within_budget(self):
+        led = self.opened()
+        self.assertEqual(len(led["spreads"]), 1)
+        s = led["spreads"][0]
+        self.assertEqual((s["short_strike"], s["long_strike"], s["credit"]), (50.0, 45.0, 1.55))
+        lines = [usable_line()]
+        ao.open_new(led, lines, "2026-12-16", 597.18, 1800, log=lambda s: None)
+        self.assertEqual(len(led["spreads"]), 1)
+        self.assertIn("already open", lines[0]["paper"])
+
+    def test_budget_caps_the_sleeve(self):
+        led, lines = {"spreads": []}, [usable_line("A"), usable_line("B")]
+        ao.open_new(led, lines, "2026-12-15", 597.18, 500, log=lambda s: None)
+        self.assertEqual([s["ticker"] for s in led["spreads"]], ["A"])
+        self.assertIn("over the sleeve", lines[1]["paper"])
+
+    def test_take_profit_at_half_the_credit(self):
+        led = self.opened()
+        ao.mark_open(led, "2026-12-20", caller=self.quotes(0.9, 0.2), T=T, log=lambda s: None)
+        s = led["spreads"][0]
+        self.assertEqual(s["status"], "closed")
+        self.assertEqual(s["exit_reason"], "kept half the credit")
+        self.assertEqual(s["pnl"], 85.0)                  # (1.55 - 0.70) x 100
+
+    def test_stop_at_twice_the_credit_lost(self):
+        led = self.opened()
+        ao.mark_open(led, "2026-12-20", caller=self.quotes(5.0, 0.3), T=T, log=lambda s: None)
+        s = led["spreads"][0]
+        self.assertEqual(s["exit_reason"], "loss reached twice the credit")
+        self.assertEqual(s["pnl"], -315.0)                # (1.55 - 4.70) x 100
+
+    def test_held_while_inside_the_rules_then_closed_a_week_out(self):
+        led = self.opened()
+        ao.mark_open(led, "2026-12-20", caller=self.quotes(1.8, 0.4), T=T, log=lambda s: None)
+        self.assertEqual(led["spreads"][0]["status"], "open")
+        self.assertEqual(led["spreads"][0]["marks"][-1]["debit"], 1.4)
+        ao.mark_open(led, "2027-01-08", caller=self.quotes(1.8, 0.4), T=T, log=lambda s: None)
+        self.assertEqual(led["spreads"][0]["exit_reason"], "a week to expiry")
+
+    def test_loss_never_exceeds_the_width(self):
+        led = self.opened()
+        ao.mark_open(led, "2026-12-20", caller=self.quotes(9.0, 0.5), T=T, log=lambda s: None)
+        self.assertEqual(led["spreads"][0]["pnl"], -345.0)
+
+    def test_summary(self):
+        led = self.opened()
+        ao.mark_open(led, "2026-12-20", caller=self.quotes(0.9, 0.2), T=T, log=lambda s: None)
+        ao.open_new(led, [usable_line()], "2026-12-21", 597.18, 1800, log=lambda s: None)
+        got = ao.summary(led)
+        self.assertEqual((got["open"], got["closed"], got["wins"], got["pnl"]), (1, 1, 1, 85.0))
+        self.assertEqual(got["at_risk_now"], 345.0)
+        self.assertEqual(got["return_on_risk_pct"], 24.6)
+
+    def test_sleeve_budget_is_cash_above_target(self):
+        self.assertEqual(ao.sleeve_budget({"account_value": 15715.27, "cash": 2623.24}),
+                         1837.48)
+        self.assertEqual(ao.sleeve_budget({"account_value": 15000, "cash": 500}), 0.0)
+
+
 class TestMain(unittest.TestCase):
     def test_writes_beside_the_plan_and_never_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -152,7 +259,8 @@ class TestMain(unittest.TestCase):
             with open(plan_path, "w") as fh:
                 json.dump(PLAN, fh)
             with mock.patch.object(ao.af, "call", side_effect=RuntimeError("no broker")):
-                self.assertEqual(ao.main(["--plan", plan_path]), 0)
+                self.assertEqual(ao.main(["--plan", plan_path, "--runs-dir", d]), 0)
+            self.assertTrue(os.path.exists(os.path.join(d, ao.PAPER_LEDGER)))
             with open(os.path.join(d, "options_2026-12-15.json")) as fh:
                 got = json.load(fh)
             self.assertEqual([r["ticker"] for r in got["puts"]], ["MMS", "DDI"])

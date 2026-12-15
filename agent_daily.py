@@ -308,7 +308,8 @@ def main(argv=None) -> int:
                           Step("filings", [py, "agent_filings.py", "--plan", plan_path,
                                            "--snapshot-dir", a.snapshot_dir]),
                           # Report-only: the put each new buy could be sold as instead.
-                          Step("options", [py, "agent_options.py", "--plan", plan_path]),
+                          Step("options", [py, "agent_options.py", "--plan", plan_path,
+                                           "--runs-dir", a.runs_dir]),
                           Step("analyst", analyst),
                           # Replays the analyst queued (Fridays) or the lab page left
                           # waiting; read-only, seconds each, results in the next briefing.

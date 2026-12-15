@@ -179,6 +179,11 @@ def rules() -> dict:
                      "below the buy price -- bid, ask, open interest, premium at the bid, "
                      "and collateral (strike x 100) in slots; no rule reads them and the "
                      "lab has no option prices to test them",
+        "paper_spreads": "pretend put credit spreads (that put sold, the next strike down "
+                         "bought) opened at the mids on each usable line, marked daily from "
+                         "live quotes, closed at half the credit kept, a loss of twice the "
+                         "credit, or 7 days to expiry; total risk capped at the cash above "
+                         "the cash target; nothing is ever placed",
     }
 
 
@@ -632,6 +637,8 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                              if t in names},
         "put_lines": (_read(os.path.join(runs_dir, day, "options_%s.json" % day)) or {})
                      .get("puts") or [],
+        "paper_spreads": (_read(os.path.join(runs_dir, day, "options_%s.json" % day)) or {})
+                         .get("paper_spreads"),
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],
         "lab": lab(runs_dir, day),

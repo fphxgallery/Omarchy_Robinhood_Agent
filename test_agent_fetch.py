@@ -124,6 +124,19 @@ class TestFetchAll(unittest.TestCase):
         self.assertIn("fills", got)
         self.assertEqual(len(got["orders"]["data"]["orders"]), 1)
 
+    def test_fills_are_read_by_when_they_changed_not_when_placed(self):
+        """DDI's deal exit was placed weeks before it filled (2026-12-14)."""
+        seen = []
+        fake = self._caller([])
+
+        def spy(tool, args, **kw):
+            if args.get("state") == "filled":
+                seen.append(args)
+            return fake(tool, args, **kw)
+        af.fetch_all("123456789", caller=spy, today="2026-12-14")
+        self.assertEqual(seen[0].get("updated_at_gte"), "2026-11-14")
+        self.assertNotIn("created_at_gte", seen[0])
+
     def test_only_read_only_tools_are_ever_called(self):
         log = []
         af.fetch_all("123456789", caller=self._caller(log))

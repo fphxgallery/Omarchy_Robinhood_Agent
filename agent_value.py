@@ -859,8 +859,20 @@ def plan(rows: list, asof: str, state: dict, positions: dict, orders: dict,
     # A pending buy for a name not yet held already occupies a slot: it was chosen on an
     # earlier run and is waiting to fill. Counting it as empty would buy a second name for
     # the same slot every evening until the first one filled.
+    # A name under an agreed cash deal is never a new buy: the offer caps the upside and
+    # its deal exit sits under the offer, so a fill would be sold at a loss (DDI, 2026-12-14:
+    # sold at the deal exit 16.01 on 12-11, bought back at 16.17 three days later). A buy
+    # already resting for one is cancelled.
+    for t in sorted(deals or {}):
+        if t in positions:
+            continue
+        for o in orders.get(t) or []:
+            if o["side"] == "buy":
+                items.append({"action": "cancel", "ticker": t, "order_id": o["id"],
+                              "rule": "under a cash deal (deals.json): no new position"})
     pending_new = sorted(t for t, lst in orders.items()
-                         if t not in positions and any(o["side"] == "buy" for o in lst))
+                         if t not in positions and t not in (deals or {})
+                         and any(o["side"] == "buy" for o in lst))
     empty = SLOTS - len(positions) - len(pending_new)
     if empty > 0 and not refusals:
         sector_count, industry_count = {}, {}
@@ -892,7 +904,8 @@ def plan(rows: list, asof: str, state: dict, positions: dict, orders: dict,
             for r in ranked:
                 t, sec, ind = r["ticker"], r.get("sector"), industry_group(r)
                 v = _valuation(r)
-                if (t in taken or t in passed or t in recent_sales or not v or not v["actionable"]
+                if (t in taken or t in passed or t in recent_sales or t in (deals or {})
+                        or not v or not v["actionable"]
                         or broken_gates(r) or not sec or not ind
                         or r["rank_position"] > NEW_POSITION_RANK_LIMIT
                         or sector_count.get(sec, 0) >= MAX_PER_SECTOR

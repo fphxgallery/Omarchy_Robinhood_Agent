@@ -364,6 +364,28 @@ class TestExits(_NoTrims):
                   _orders(_sell("ABC", 36, 16.01)), _acct(), deals={"ABC": {"offer": 16.25}})
         self.assertEqual(p["items"], [])
 
+    def test_a_name_under_a_deal_is_not_bought_and_a_resting_buy_is_cancelled(self):
+        """DDI, 2026-12-14: sold at the deal exit 16.01, bought back at 16.17 three days on."""
+        real, slots = av._ranked_candidates, av.SLOTS
+        av.SLOTS = 2
+        self.addCleanup(setattr, av, "SLOTS", slots)
+        self.addCleanup(setattr, av, "_ranked_candidates", real)
+        ddi = _row("DDI", 16.17, 4.0, sector="Energy", rank_position=1)
+        nxt = _row("NXT", 50.0, 6.0, sector="Utilities", rank_position=2)
+        av._ranked_candidates = lambda rows, asof: [ddi, nxt]
+        deals = {"DDI": {"offer": 16.25}}
+        p = _plan([_row("ABC", 90.0, 9.0), ddi, nxt], _state(), _pos(ABC=(4, 90.0)),
+                  _orders(), _acct(total=3200.0, cash=1600.0), deals=deals)
+        self.assertEqual([i["ticker"] for i in p["items"] if i["action"] == "place_buy"],
+                         ["NXT"])
+        resting = dict(_sell("DDI", 37, 16.17, oid="b1"), side="buy")
+        p = _plan([_row("ABC", 90.0, 9.0), ddi, nxt], _state(), _pos(ABC=(4, 90.0)),
+                  _orders(resting), _acct(total=3200.0, cash=1600.0), deals=deals)
+        self.assertIn(("cancel", "DDI", "b1"),
+                      [(i["action"], i["ticker"], i.get("order_id")) for i in p["items"]])
+        self.assertEqual([i["ticker"] for i in p["items"] if i["action"] == "place_buy"],
+                         ["NXT"])
+
     def test_two_open_sells_refuses_rather_than_guessing(self):
         p = _plan([_row("ABC", 100.0, 10.0)], _state(), _pos(ABC=(4, 100.0)),
                   _orders(_sell("ABC", 4, 118.0, "a"), _sell("ABC", 4, 119.0, "b")), _acct())

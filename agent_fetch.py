@@ -284,10 +284,13 @@ def fetch_all(account: str, *, caller=call, expect_min_positions: int = 1,
     # Filled orders over the cooldown window, so the planner knows what was SOLD recently
     # from the broker's own record. The state file cannot be trusted for this alone: NUTX
     # was bought and sold before it existed and is not in it.
+    # Filtered by when the order last changed, not when it was placed: an exit is a GTC
+    # order placed weeks before it fills. DDI's deal exit, placed before 11-14 and filled
+    # 12-11, fell out of a created_at window on 12-14 and the name was bought back.
     since = ((datetime.date.fromisoformat(today) if today else datetime.date.today())
              - datetime.timedelta(days=FILLS_LOOKBACK_DAYS)).isoformat()
     fills = check_orders(merge_orders([_checked(caller, T["orders"], {
-        "account_number": account, "state": "filled", "created_at_gte": since},
+        "account_number": account, "state": "filled", "updated_at_gte": since},
         check_orders, sleep)]))
     out = {"positions": positions, "orders": orders, "portfolio": portfolio, "fills": fills}
     # Benchmarks are for the report only. A failed quote must not stop a run that has

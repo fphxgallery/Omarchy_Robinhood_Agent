@@ -16,12 +16,13 @@ transport. It is handed a tool name and its arguments, and asked for the result 
 It is never asked which orders matter or what the account looks like -- those are questions
 with judgment in them, and judgment belongs in Python where it can be tested.
 
-WHY ORDERS ARE FETCHED FIVE TIMES. The broker's order feed is paginated newest-first, and
-this book's open exits are months old -- the KSPI sell was placed on 2026-09-14. A single
-unfiltered page would quietly miss them once enough newer orders exist, and an exit this
-module failed to report would read downstream as "no open exit", which plans a duplicate.
-So each live state is fetched explicitly and the results merged by id. Five cheap calls buy
-a guarantee that the open-order list is complete.
+WHY ORDERS ARE PAGED. The broker's order feed is paginated newest-first, and this book's
+open exits are months old -- the KSPI sell was placed on 2026-09-14. A single page would
+quietly miss them once enough newer orders exist, and an exit this module failed to report
+would read downstream as "no open exit", which plans a duplicate. Until 2026-12-15 each
+live state was fetched on its own; that day the connector dropped the "state" argument
+("unexpected additional properties") and the run stopped at fetch. Now one "open" group
+query is read page by page, following the cursor, until the broker says there is no more.
 """
 
 import argparse
@@ -63,8 +64,12 @@ TOOLS = tools()
 BENCHMARK_SYMBOLS = ["SPY", "IWN"]
 
 # The states in which an order is still working. Same list portfolio_reconcile.py treats as
-# open; kept in step with it deliberately.
+# open; kept in step with it deliberately. The fetch asks for the broker's "open" group,
+# which covers these, and the planner filters by this list.
 LIVE_STATES = ("new", "queued", "confirmed", "unconfirmed", "partially_filled")
+
+# A page cap so a cursor that never ends cannot loop forever. The open book is ~25 orders.
+MAX_ORDER_PAGES = 10
 
 SYSTEM = (
     "You are a data fetcher. Call the named tool once with exactly the given arguments and "
@@ -270,15 +275,31 @@ def _checked(caller, tool: str, args: dict, check, sleep) -> dict:
     raise last
 
 
+def _paged(caller, tool: str, args: dict, sleep) -> dict:
+    """Every page of an orders query, each shape-checked, merged by id.
+
+    Raises if the cursor is still going after MAX_ORDER_PAGES: a list cut short would read
+    as missing exits, which is the failure paging exists to prevent."""
+    pages, cursor = [], None
+    for _ in range(MAX_ORDER_PAGES):
+        a = dict(args, cursor=cursor) if cursor else dict(args)
+        pl = _checked(caller, tool, a, check_orders, sleep)
+        pages.append(pl)
+        cursor = (pl.get("data") or {}).get("next")
+        if not cursor:
+            return check_orders(merge_orders(pages))
+    raise FetchError("%s still had more pages after %d; refusing a partial order list"
+                     % (tool, MAX_ORDER_PAGES))
+
+
 def fetch_all(account: str, *, caller=call, expect_min_positions: int = 1,
               tool_map: dict = None, today: str = None, sleep=None) -> dict:
     import time
     T, sleep = tool_map or TOOLS, sleep or time.sleep
     positions = _checked(caller, T["positions"], {"account_number": account},
                          lambda pl: check_positions(pl, expect_min=expect_min_positions), sleep)
-    per_state = [_checked(caller, T["orders"], {"account_number": account, "state": st},
-                          check_orders, sleep) for st in LIVE_STATES]
-    orders = check_orders(merge_orders(per_state))
+    orders = _paged(caller, T["orders"], {"account_number": account, "state_group": "open"},
+                    sleep)
     portfolio = _checked(caller, T["portfolio"], {"account_number": account}, check_portfolio,
                          sleep)
     # Filled orders over the cooldown window, so the planner knows what was SOLD recently
@@ -289,9 +310,10 @@ def fetch_all(account: str, *, caller=call, expect_min_positions: int = 1,
     # 12-11, fell out of a created_at window on 12-14 and the name was bought back.
     since = ((datetime.date.fromisoformat(today) if today else datetime.date.today())
              - datetime.timedelta(days=FILLS_LOOKBACK_DAYS)).isoformat()
-    fills = check_orders(merge_orders([_checked(caller, T["orders"], {
-        "account_number": account, "state": "filled", "updated_at_gte": since},
-        check_orders, sleep)]))
+    closed = _paged(caller, T["orders"], {"account_number": account, "state_group": "closed",
+                                          "updated_at_gte": since}, sleep)
+    fills = {"data": {"orders": [o for o in closed["data"]["orders"]
+                                 if o.get("state") == "filled"]}}
     out = {"positions": positions, "orders": orders, "portfolio": portfolio, "fills": fills}
     # Benchmarks are for the report only. A failed quote must not stop a run that has
     # everything it needs to decide, so it is the one call allowed to come back empty.

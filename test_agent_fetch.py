@@ -104,25 +104,59 @@ class TestShapeChecks(unittest.TestCase):
 class TestFetchAll(unittest.TestCase):
     def _caller(self, log):
         def fake(tool, args, **kw):
-            log.append((tool, args.get("state")))
+            log.append((tool, args.get("state_group")))
             if tool == af.TOOLS["positions"]:
                 return {"data": {"positions": [{"symbol": "ABC", "quantity": "4.0",
                                                 "average_buy_price": "10.0"}]}}
             if tool == af.TOOLS["orders"]:
-                if args.get("state") == "confirmed":
+                if args.get("state_group") == "open":
                     return {"data": {"orders": [{"id": "o1", "symbol": "ABC",
-                                                 "side": "sell"}]}}
-                return {"data": {"orders": []}}
+                                                 "side": "sell", "state": "confirmed"}]}}
+                return {"data": {"orders": [
+                    {"id": "f1", "symbol": "ABC", "side": "sell", "state": "filled"},
+                    {"id": "c1", "symbol": "ABC", "side": "buy", "state": "cancelled"}]}}
             return {"data": {"total_value": "3281.50", "cash": "426.50"}}
         return fake
 
-    def test_every_live_state_is_fetched(self):
-        log = []
-        got = af.fetch_all("123456789", caller=self._caller(log))
-        states = [s for t, s in log if t == af.TOOLS["orders"]]
-        self.assertEqual(states, list(af.LIVE_STATES) + ["filled"])
-        self.assertIn("fills", got)
+    def test_open_and_closed_groups_are_fetched_no_state_argument(self):
+        """2026-12-15: the connector stopped accepting "state" and the run failed."""
+        seen = []
+        fake = self._caller([])
+
+        def spy(tool, args, **kw):
+            if tool == af.TOOLS["orders"]:
+                seen.append(args)
+            return fake(tool, args, **kw)
+        got = af.fetch_all("123456789", caller=spy)
+        self.assertEqual([a["state_group"] for a in seen], ["open", "closed"])
+        self.assertFalse(any("state" in a for a in seen))
         self.assertEqual(len(got["orders"]["data"]["orders"]), 1)
+        self.assertEqual([o["id"] for o in got["fills"]["data"]["orders"]], ["f1"])
+
+    def test_every_page_of_open_orders_is_read(self):
+        fake = self._caller([])
+
+        def paged(tool, args, **kw):
+            if tool == af.TOOLS["orders"] and args.get("state_group") == "open":
+                if args.get("cursor") == "p2":
+                    return {"data": {"orders": [{"id": "old", "symbol": "KSPI",
+                                                 "side": "sell", "state": "confirmed"}]}}
+                return {"data": {"orders": [{"id": "new", "symbol": "ABC", "side": "buy",
+                                             "state": "confirmed"}], "next": "p2"}}
+            return fake(tool, args, **kw)
+        got = af.fetch_all("123456789", caller=paged)
+        self.assertEqual(sorted(o["id"] for o in got["orders"]["data"]["orders"]),
+                         ["new", "old"])
+
+    def test_a_cursor_that_never_ends_fails_the_fetch(self):
+        fake = self._caller([])
+
+        def endless(tool, args, **kw):
+            if tool == af.TOOLS["orders"]:
+                return {"data": {"orders": [], "next": "again"}}
+            return fake(tool, args, **kw)
+        with self.assertRaises(af.FetchError):
+            af.fetch_all("123456789", caller=endless, sleep=lambda s: None)
 
     def test_fills_are_read_by_when_they_changed_not_when_placed(self):
         """DDI's deal exit was placed weeks before it filled (2026-12-14)."""
@@ -130,7 +164,7 @@ class TestFetchAll(unittest.TestCase):
         fake = self._caller([])
 
         def spy(tool, args, **kw):
-            if args.get("state") == "filled":
+            if args.get("state_group") == "closed":
                 seen.append(args)
             return fake(tool, args, **kw)
         af.fetch_all("123456789", caller=spy, today="2026-12-14")
@@ -173,10 +207,10 @@ class TestFetchAll(unittest.TestCase):
     def test_an_echoed_reply_gets_a_fresh_try(self):
         # 2026-10-13: the positions reply came back as the request, echoed.
         log, inner = [], self._caller([])
-        echoes = {"positions": 1, "confirmed": 1}
+        echoes = {"positions": 1, "open": 1}
 
         def flaky(tool, args, **kw):
-            key = "positions" if tool == af.TOOLS["positions"] else args.get("state")
+            key = "positions" if tool == af.TOOLS["positions"] else args.get("state_group")
             log.append(key)
             if echoes.get(key):
                 echoes[key] -= 1
@@ -184,7 +218,7 @@ class TestFetchAll(unittest.TestCase):
             return inner(tool, args, **kw)
         got = af.fetch_all("123456789", caller=flaky, sleep=lambda s: None)
         self.assertEqual(log.count("positions"), 2)
-        self.assertEqual(len(got["orders"]["data"]["orders"]), 1)   # confirmed's order kept
+        self.assertEqual(len(got["orders"]["data"]["orders"]), 1)   # the open order kept
 
 
 class TestRetries(unittest.TestCase):

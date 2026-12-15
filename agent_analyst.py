@@ -288,6 +288,14 @@ or listing-rule notice, or bankruptcy. No rule reads them. Name each one, say wh
 numbers already show trouble (failing gates, falling estimates), and say plainly when a new or \
 pending buy carries one, since the owner can still cancel it by hand. An auditor change alone \
 is often routine. No entry means none was found, not that the company is clean.
+- put_lines (since 2026-12-15, report-only) shows, for each new name with a buy waiting, the \
+cash-secured put the agent could sell instead: about 35 days out, highest strike at or below \
+the buy price, premium at the bid. The owner is gathering a few weeks of these to see whether \
+the book's names have options worth selling. Do not recommend selling any put. When lines \
+exist, note in a sentence what they show in aggregate: how many names had a usable contract \
+(a bid, open interest above a handful, a spread not wider than the premium), the typical \
+annualized return at the bid, and how many slots the collateral needs. A line with a note \
+and no premium had no usable contract; say why if it is the common case.
 - since_last_run lists deposits and fills since the previous run. Unexplained cash of $500 or \
 more is a deposit or withdrawal; less is dividends_or_other_income (dividends, interest, stock \
 lending), which counts as return. The connector cannot say which holding paid. A buy that filled \

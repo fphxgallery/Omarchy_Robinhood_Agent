@@ -398,13 +398,18 @@ def stale_deals(deals: dict, plan: dict, today: str) -> list:
     (the deal exit filled, or it was sold), or when its optional "expires" date (YYYY-MM-DD,
     the tender's expiry) has passed. Left in place, a stale entry would pin a later holding
     of the same name to the old offer. Flagged only; the owner edits the file.
+
+    Since 2026-12-14 an entry also keeps the planner from buying the name, so a name sold
+    into its deal exit is NOT stale while its expiry is still ahead: removing it then would
+    let the planner buy back a stock pinned to the offer (DDI, 12-17, deal open to 12-18).
     """
     held = {p["ticker"] for p in plan.get("positions") or []}
     held |= {o["ticker"] for o in plan.get("open_buys") or []}
     out = []
     for t in sorted(deals or {}):
         d = deals[t] if isinstance(deals[t], dict) else {}
-        if t not in held:
+        open_deal = bool(d.get("expires")) and str(d["expires"]) >= today
+        if t not in held and not open_deal:
             out.append((t, "no longer held"))
         elif d.get("expires") and str(d["expires"]) < today:
             out.append((t, "deal expired %s" % d["expires"]))

@@ -139,6 +139,16 @@ class TestStaleDeals(unittest.TestCase):
                          [("DDI", "deal expired 2026-12-10"), ("OLD", "no longer held")])
         self.assertIn("Remove it", af.stale_text("OLD", "no longer held"))
 
+    def test_sold_with_the_deal_still_open_is_kept(self):
+        """DDI, 12-17: sold into its deal exit, tender open to 12-18; the entry still
+        keeps the planner from buying it back, so it is not stale until the expiry passes."""
+        deals = {"DDI": {"offer": 16.25, "expires": "2026-12-18"}}
+        plan = {"positions": [{"ticker": "ABC"}]}
+        self.assertEqual(af.stale_deals(deals, plan, "2026-12-17"), [])
+        self.assertEqual(af.stale_deals(deals, plan, "2026-12-18"), [])
+        self.assertEqual(af.stale_deals(deals, plan, "2026-12-19"),
+                         [("DDI", "no longer held")])
+
     def test_coming_up_and_telegram(self):
         import agent_web as aw
         items = aw.coming_up({"positions": []}, [], [("DDI", "no longer held")])

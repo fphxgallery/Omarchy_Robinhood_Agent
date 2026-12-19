@@ -132,6 +132,51 @@ class TestOverrides(unittest.TestCase):
         self.assertAlmostEqual(ranked[0]["earnings_yield"], 25.0)
 
 
+class TestRetestChoices(unittest.TestCase):
+    """2026-12-18: the REIT track and the estimate-cut block on new buys, added to the lab."""
+
+    def test_estimate_gate_is_patched_into_the_new_buy_loop_only(self):
+        av = ar.build_planner({}, {"new_buys": "estimate_gate"}, tag="t5")
+        self.assertTrue(callable(av._lab_estimate_cut))
+        base = {"price": 10.0, "forward_pe": 5.0}             # implied forward EPS 2.0
+        self.assertTrue(av._lab_estimate_cut({"price": 10.0, "forward_pe": 6.0}, base))
+        self.assertFalse(av._lab_estimate_cut({"price": 10.0, "forward_pe": 5.2}, base))
+        self.assertFalse(hasattr(agent_value, "_lab_estimate_cut"))
+
+    def test_reit_track_values_screens_and_caps_reits(self):
+        av = ar.build_planner({}, {"reits": "track14"}, tag="t6")
+        reit = {"ticker": "R", "industry": "REIT - Industrial", "price": 20.0,
+                "ev_ebitda": 10.0, "market_cap": 1e9, "pb": 1.0, "debt_eq": 0.5,
+                "profit_margin_pct": 20.0, "avg_volume": 1e6}
+        v = av.us.buy_below_price(reit)
+        # debt 0.5e9, EBITDA 1.5e8, fair equity 14 x 1.5e8 - 0.5e9 = 1.6e9 -> 32.00 a share
+        self.assertAlmostEqual(v["fair_price"], 32.0)
+        self.assertIn("debt", av.broken_gates(dict(reit, debt_eq=2.5)))
+        mortgage = dict(reit, industry="REIT - Mortgage")
+        self.assertFalse(ar.is_reit(mortgage))
+        self.assertNotIn("Real Estate' else", open(agent_value.__file__).read())
+
+    def test_reit_and_gate_choices_validate_and_reit_starts_with_ev_ebitda(self):
+        dates = ["2026-10-%02d" % d for d in range(1, 32)] + \
+                ["2026-11-%02d" % d for d in range(1, 31)]
+        clean, errors = ar.validate({"formulas": {"reits": "track16"}}, dates, {})
+        self.assertEqual(errors, [])
+        self.assertEqual(clean["from"], ar.EV_EBITDA_FROM)
+        clean, errors = ar.validate({"formulas": {"new_buys": "estimate_gate"}}, dates, {})
+        self.assertEqual((errors, clean["from"]), ([], dates[0]))
+        self.assertIn("new buys: estimate cut also blocks new positions",
+                      ar.describe(clean, {}))
+
+    def test_analyst_blocked_until_the_retest(self):
+        decisions = [{"rule": "entries: REIT track (equity REITs outside the Magic Formula)",
+                      "status": "tested", "retest": "2027-01-15"},
+                     {"rule": "entries: estimate-cut flag also blocks new positions",
+                      "status": "tested", "retest": "2027-01-15"}]
+        for f in ({"reits": "track14"}, {"new_buys": "estimate_gate"}):
+            self.assertIn("2027-01-15", ar.blocked_by({"formulas": f}, decisions, "2026-12-18"))
+            self.assertEqual(ar.blocked_by({"formulas": f}, decisions, "2027-01-15"), "")
+
+
 class TestValidate(unittest.TestCase):
     LIVE = {"target_pe": 12.5, "slots": 25, "margin_pct": 25.0}
 

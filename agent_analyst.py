@@ -89,7 +89,8 @@ SCHEMA = {
         "lab_requests": {
             "type": "array", "maxItems": 2,
             "items": {"type": "object", "additionalProperties": False,
-                      "required": ["label", "question", "settings", "fair_value", "ranking"],
+                      "required": ["label", "question", "settings"]
+                                  + list(agent_replay.FORMULA_LABELS),
                       "properties": {
                           "label": {"type": "string", "description": "Under 80 characters."},
                           "question": {"type": "string",
@@ -97,10 +98,8 @@ SCHEMA = {
                           "settings": {"type": "object", "additionalProperties": False,
                                        "properties": {n: {"type": "number"}
                                                       for n in agent_replay.SETTINGS}},
-                          "fair_value": {"type": "string",
-                                         "enum": list(agent_replay.FORMULAS["fair_value"])},
-                          "ranking": {"type": "string",
-                                      "enum": list(agent_replay.FORMULAS["ranking"])}}}},
+                          **{k: {"type": "string", "enum": list(agent_replay.FORMULAS[k])}
+                             for k in agent_replay.FORMULA_LABELS}}}},
     },
 }
 
@@ -167,8 +166,8 @@ treat a "better" as a reason to suggest a rule with the replay as evidence, not 
 - lab_requests (any day): replays you want run, at most \
 lab.options.requests_left_this_week of them (the week's allowance is \
 lab.options.max_requests_per_week, Monday to Sunday), each a full set of choices from \
-lab.options -- settings to change (omit a setting to keep its live value) and the fair_value \
-and ranking formulas (give the live one to keep it). Ask only when a replay would answer a \
+lab.options -- settings to change (omit a setting to keep its live value) and the fair_value, \
+ranking, new_buys and reits choices (give the live one to keep it). Ask only when a replay would answer a \
 question raised by the evidence in front of you; an empty list is the usual answer, and \
 one good question this week beats two hasty ones. Code rejects \
 values outside the ranges and anything rule_decisions has declined or scheduled for a later \
@@ -410,7 +409,7 @@ def queue_lab(requests: list, runs_dir: str, decisions: list, day: str) -> list:
     for r in requests[:agent_replay.MAX_ANALYST_PER_WEEK]:
         req = {"settings": r.get("settings") or {}, "label": r.get("label"),
                "question": r.get("question"), "source": "analyst",
-               "formulas": {"fair_value": r.get("fair_value"), "ranking": r.get("ranking")}}
+               "formulas": {k: r.get(k) for k in agent_replay.FORMULA_LABELS if r.get(k)}}
         try:
             rid, errors = agent_replay.enqueue(req, os.path.join(runs_dir, "lab"),
                                                decisions=decisions, today=day)

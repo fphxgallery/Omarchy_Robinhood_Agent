@@ -77,7 +77,24 @@ FORMULAS = {
         "ev_ebitda_trend": "EBITDA/EV + ROIC + sector trend",
     },
 }
-LIVE_FORMULAS = {"fair_value": "min_eps_pe", "ranking": "mf_trend"}
+FORMULAS.update({
+    # 2026-12-18: the two retests the lab could not run, added so the 2027-01-15 round can.
+    "new_buys": {
+        "live": "estimate cut blocks top-ups only (live)",
+        "estimate_gate": "estimate cut also blocks new positions",
+    },
+    "reits": {
+        "none": "equity REITs judged like everything else (live)",
+        "track14": "REIT track: own gates and rank, fair value at 14x EV/EBITDA, at most 2",
+        "track16": "REIT track: own gates and rank, fair value at 16x EV/EBITDA, at most 2",
+    },
+})
+LIVE_FORMULAS = {"fair_value": "min_eps_pe", "ranking": "mf_trend", "new_buys": "live",
+                 "reits": "none"}
+FORMULA_LABELS = {"fair_value": "Fair value", "ranking": "Ranking", "new_buys": "New buys",
+                  "reits": "REITs"}
+# Choices that read ev_ebitda, which the snapshots carry only from EV_EBITDA_FROM.
+NEEDS_EV_EBITDA = {("ranking", "ev_ebitda_trend"), ("reits", "track14"), ("reits", "track16")}
 
 # A rule_decisions entry whose rule text contains one of these blocks an analyst request
 # that changes the matching option while it is declined, or tested with a retest date still
@@ -90,6 +107,9 @@ DECISION_MATCH = {
     "estimate_cut_pct": ("estimate-cut",),
     "ranking:ev_ebitda_trend": ("EBITDA/EV",),
     "ranking:mf": ("sector trend score",),
+    "new_buys:estimate_gate": ("estimate-cut flag also blocks new positions",),
+    "reits:track14": ("REIT track",),
+    "reits:track16": ("REIT track",),
 }
 
 
@@ -143,8 +163,24 @@ def build_planner(settings: dict = None, formulas: dict = None, tag: str = "x"):
     us = _fresh("lab_us_" + tag, us_path, us_src)
     av_path = os.path.join(REPO, "agent_value.py")
     with open(av_path) as fh:
-        av = _fresh("lab_av_" + tag, av_path, fh.read())
+        av_src = fh.read()
+    if formulas["new_buys"] == "estimate_gate":
+        old = "or broken_gates(r) or not sec or not ind"
+        assert av_src.count(old) == 1, "agent_value new-buy gates changed; update the patch"
+        av_src = av_src.replace(old, "or broken_gates(r) or _lab_estimate_cut(r, month_ago_by_"
+                                     "ticker.get(t)) or not sec or not ind")
+    if formulas["reits"] != "none":
+        assert av_src.count(REIT_OLD_CAP) == 1, "agent_value sector cap changed; update the patch"
+        av_src = av_src.replace(REIT_OLD_CAP, REIT_NEW_CAP)
+    av = _fresh("lab_av_" + tag, av_path, av_src)
     av.us = us
+    if formulas["new_buys"] == "estimate_gate":
+        def _lab_estimate_cut(row, base):
+            c = av.estimate_change_pct(row, base)
+            return c is not None and c <= -av.ESTIMATE_CUT_PCT
+        av._lab_estimate_cut = _lab_estimate_cut
+    if formulas["reits"] != "none":
+        _reit_track(us, av, float(formulas["reits"][5:]))
     for name, value in settings.items():
         mod, const = SETTINGS[name][0], SETTINGS[name][1]
         setattr(us if mod == "us" else av, const, value)
@@ -154,6 +190,105 @@ def build_planner(settings: dict = None, formulas: dict = None, tag: str = "x"):
     if formulas["fair_value"] == "graham":
         us.buy_below_price = _graham(us)
     return av
+
+
+# --- REIT track (ported from backtests/reit/reit.py, 2026-11-12) ----------------------------
+# Equity REITs ("REIT - *" but Mortgage) skip the Magic Formula: gates EV/EBITDA 0-15, D/E
+# <= 2, margin >= 0, the forward-P/E gate, cap and volume as live; ranked on EV/EBITDA + P/B
+# within REITs and placed at the same percentile of the Magic Formula list; fair equity =
+# target EV/EBITDA x EBITDA - debt, the live margin of safety; at most 2 Real Estate names.
+REIT_EV_MAX, REIT_DE_MAX, REIT_MARGIN_MIN, REIT_MAX_HELD = 15.0, 2.0, 0.0, 2
+REIT_OLD_CAP = "sector_count.get(sec, 0) >= MAX_PER_SECTOR"
+REIT_NEW_CAP = ("sector_count.get(sec, 0) >= (%d if sec == 'Real Estate' else MAX_PER_SECTOR)"
+                % REIT_MAX_HELD)
+
+
+def is_reit(r) -> bool:
+    ind = (r or {}).get("industry") or ""
+    return ind.startswith("REIT - ") and ind != "REIT - Mortgage"
+
+
+def _reit_track(us, av, target: float) -> None:
+    o_screen, o_rank, o_bb, o_tb = us.screen, us.rank, us.buy_below_price, us.thesis_break
+    o_bg = av.broken_gates
+
+    def gate(r):
+        ev, de, m = r.get("ev_ebitda"), r.get("debt_eq"), r.get("profit_margin_pct")
+        pe, fwd, cap, vol = (r.get(k) for k in ("pe", "forward_pe", "market_cap", "avg_volume"))
+        if None in (ev, de, m, cap) or not r.get("pb") or r["pb"] <= 0:
+            return False
+        if not (0 < ev <= REIT_EV_MAX) or de > REIT_DE_MAX or m < REIT_MARGIN_MIN:
+            return False
+        if pe and pe > 0 and fwd and fwd > pe * us.MAX_FWD_PE_RATIO:
+            return False
+        return cap >= us.MIN_MKT_CAP and (vol is None or vol >= us.MIN_AVG_VOL)
+
+    def screen(rows, asof, enforce_freshness=True):
+        out = o_screen([r for r in rows if not is_reit(r)], asof,
+                       enforce_freshness=enforce_freshness)
+        for r in rows:
+            if is_reit(r) and r.get("ticker") and gate(r):
+                row = dict(r)
+                row["days_to_earnings"] = us.days_to_earnings(r.get("earnings_date"), asof)
+                pe, fwd = r.get("pe"), r.get("forward_pe")
+                row["fwd_pe_ratio"] = round(fwd / pe, 3) if pe and fwd else None
+                row["reit_track"] = True
+                out["candidates"].append(row)
+        return out
+
+    def rank(cands, strength=None):
+        mf = o_rank([c for c in cands if not c.get("reit_track")], strength)
+        reits = us.rank_sum([dict(c) for c in cands if c.get("reit_track")],
+                            dims=[("ev_rank", lambda r: -r["ev_ebitda"], True, float("-inf")),
+                                  ("pb_rank", lambda r: -r["pb"], True, float("-inf"))],
+                            out_key="reit_rank", tiebreak=lambda r: r["ev_ebitda"])
+        merged, n, m = list(mf), len(reits), len(mf)
+        for k, r in enumerate(reits):
+            merged.insert(min(len(merged), int(round(k / max(n, 1) * m)) + k), r)
+        for i, r in enumerate(merged):
+            r["rank_position"] = i + 1
+        return merged
+
+    def buy_below_price(row):
+        if not is_reit(row):
+            return o_bb(row)
+        price, ev, cap, pb, de = (row.get(k) for k in ("price", "ev_ebitda", "market_cap",
+                                                        "pb", "debt_eq"))
+        if not price or not ev or ev <= 0 or not cap or not pb or pb <= 0 or de is None:
+            return None
+        debt = de * cap / pb
+        fair_eq = target * (cap + debt) / ev - debt
+        if fair_eq <= 0:
+            return None
+        fair = price * fair_eq / cap
+        bb = fair * (1 - us.MARGIN_OF_SAFETY_PCT / 100.0)
+        return {"price": round(price, 4), "fair_price": round(fair, 4),
+                "buy_below": round(bb, 4), "target_ev_ebitda": target,
+                "margin_of_safety_pct": us.MARGIN_OF_SAFETY_PCT,
+                "discount_needed_pct": round((price - bb) / price * 100, 2),
+                "actionable": price <= bb}
+
+    def thesis_break(row):
+        if not is_reit(row):
+            return o_tb(row)
+        return (list(o_tb(dict(row, roe_pct=None, debt_eq=None, profit_margin_pct=None)))
+                + (["debt/equity above 2"] if (row.get("debt_eq") or 0) > REIT_DE_MAX else [])
+                + (["negative margin"] if (row.get("profit_margin_pct") or 0) < REIT_MARGIN_MIN
+                   else []))
+
+    def broken_gates(row):
+        if not is_reit(row):
+            return o_bg(row)
+        out = o_bg(dict(row, roe_pct=None, debt_eq=None, profit_margin_pct=None))
+        if (row.get("debt_eq") or 0) > REIT_DE_MAX:
+            out.add("debt")
+        if (row.get("profit_margin_pct") or 0) < REIT_MARGIN_MIN:
+            out.add("margin")
+        return out
+
+    us.screen, us.rank, us.buy_below_price, us.thesis_break = (screen, rank, buy_below_price,
+                                                                 thesis_break)
+    av.broken_gates = broken_gates
 
 
 def _graham(us):
@@ -348,7 +483,7 @@ def validate(req: dict, snaps_dates: list, live: dict = None) -> tuple:
         elif choice != LIVE_FORMULAS[kind]:
             formulas[kind] = choice
     first, last = (snaps_dates[0], snaps_dates[-1]) if snaps_dates else ("", "")
-    if formulas.get("ranking") == "ev_ebitda_trend":
+    if any(kv in NEEDS_EV_EBITDA for kv in formulas.items()):
         first = max(first, EV_EBITDA_FROM)
     frm = str(req.get("from") or first)
     to = str(req.get("to") or last)
@@ -375,7 +510,7 @@ def validate(req: dict, snaps_dates: list, live: dict = None) -> tuple:
 def describe(req: dict, live: dict) -> str:
     parts = ["%s %s → %s" % (SETTINGS[n][5], _fmt(live.get(n)), _fmt(v))
              for n, v in sorted(req.get("settings", {}).items())]
-    parts += ["%s: %s" % ("fair value" if k == "fair_value" else "ranking", FORMULAS[k][v])
+    parts += ["%s: %s" % (FORMULA_LABELS[k].lower(), FORMULAS[k][v])
               for k, v in sorted(req.get("formulas", {}).items())]
     return "; ".join(parts) or "live settings"
 

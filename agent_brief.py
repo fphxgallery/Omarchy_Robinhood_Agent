@@ -685,7 +685,7 @@ def lab(runs_dir: str, day: str) -> dict:
         "settings": {n: {"label": lab_, "live": live.get(n), "min": lo, "max": hi,
                          "whole_number": integer}
                      for n, (_m, _c, lo, hi, integer, lab_) in ar.SETTINGS.items()},
-        "fair_value": ar.FORMULAS["fair_value"], "ranking": ar.FORMULAS["ranking"],
+        **{k: ar.FORMULAS[k] for k in ar.FORMULA_LABELS},
         "max_requests_per_week": ar.MAX_ANALYST_PER_WEEK,
         "requests_left_this_week": max(
             0, ar.MAX_ANALYST_PER_WEEK - ar.analyst_used(lab_dir, day)),

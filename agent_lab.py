@@ -71,7 +71,7 @@ def _verdict_pill(v) -> str:
 def form_card(live: dict, dates: list, errors: list) -> str:
     first, last = (dates[0], dates[-1]) if dates else ("", "")
     opts = []
-    for kind, label in (("fair_value", "Fair value"), ("ranking", "Ranking")):
+    for kind, label in ar.FORMULA_LABELS.items():
         o = "".join('<option value="%s"%s>%s</option>'
                     % (k, " selected" if k == ar.LIVE_FORMULAS[kind] else "", _e(v))
                     for k, v in ar.FORMULAS[kind].items())
@@ -105,7 +105,7 @@ def live_card(live: dict) -> str:
     rows = "".join('<tr><td class="l">%s</td><td>%s</td></tr>' % (_e(lab), "%g" % live[n])
                    for n, (*_x, lab) in ar.SETTINGS.items())
     rows += "".join('<tr><td class="l">%s</td><td>%s</td></tr>'
-                    % ("Fair value" if k == "fair_value" else "Ranking",
+                    % (ar.FORMULA_LABELS[k],
                        _e(ar.FORMULAS[k][v].replace(" (live)", "")))
                     for k, v in ar.LIVE_FORMULAS.items())
     return ('<div class="card"><h3>Live settings<span>read from the code; change them in a '

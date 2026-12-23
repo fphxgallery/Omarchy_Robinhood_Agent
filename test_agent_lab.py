@@ -54,6 +54,10 @@ class TestPage(LabDir):
         page = al.render(self.lab)
         self.assertIn('action="/lab/queue"', page)
         self.assertIn('name="s_target_pe" value="12.5"', page)
+        self.assertIn("<b>live 12.5</b>", page)    # live values sit on the form's labels
+        self.assertIn('data-name="Magic Formula + sector trend"', page)
+        self.assertIn('id="lab-reset"', page)
+        self.assertNotIn("<h3>Live settings", page)  # no separate card any more
         self.assertIn("No replay has finished yet", page)
         self.assertIn("max_per_sector &lt;b&gt;", page)
         self.assertIn('class="on"', page)          # the Lab nav entry is active

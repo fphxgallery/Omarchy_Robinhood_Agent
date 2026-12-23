@@ -30,8 +30,13 @@ CSS = """
 .lab input,.lab select{background:var(--card2);color:var(--ink);border:1px solid var(--line);
 border-radius:8px;padding:6px 8px;font:inherit}
 .lab input.chg,.lab select.chg{border-color:var(--accent)}
-.lab button{grid-column:1/-1;justify-self:start;background:var(--accent-bg);color:var(--accent);
+.lab .lt{display:flex;justify-content:space-between;gap:8px}
+.lab .lt b{font-weight:400;color:var(--mid);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lab .acts{grid-column:1/-1;display:flex;gap:10px;align-items:center}
+.lab button{background:var(--accent-bg);color:var(--accent);
 border:1px solid var(--accent);border-radius:8px;padding:7px 14px;font:inherit;cursor:pointer}
+.lab button.ghost{background:transparent;color:var(--dim);border-color:var(--line)}
+.lab .nchg{font-size:12px;color:var(--accent)}
 .lab .err{background:var(--down-bg);color:var(--down);border-radius:8px;padding:8px 10px;margin-bottom:10px}
 .lab table{width:100%;border-collapse:collapse;font-size:12px}
 .lab td,.lab th{padding:5px 4px;border-top:1px solid var(--line);text-align:right;vertical-align:top}
@@ -75,12 +80,15 @@ def form_card(live: dict, dates: list, errors: list) -> str:
         o = "".join('<option value="%s"%s>%s</option>'
                     % (k, " selected" if k == ar.LIVE_FORMULAS[kind] else "", _e(v))
                     for k, v in ar.FORMULAS[kind].items())
-        opts.append('<label class="wide">%s<select name="f_%s" data-live="%s">%s</select></label>'
-                    % (label, kind, ar.LIVE_FORMULAS[kind], o))
+        live_name = ar.FORMULAS[kind][ar.LIVE_FORMULAS[kind]].replace(" (live)", "")
+        opts.append('<label class="wide"><span class="lt">%s<b title="%s">live</b></span>'
+                    '<select name="f_%s" data-live="%s" data-name="%s">%s</select></label>'
+                    % (label, _e(live_name), kind, ar.LIVE_FORMULAS[kind], _e(live_name), o))
     nums = "".join(
-        '<label>%s<input type="number" name="s_%s" value="%s" data-live="%s" min="%g" max="%g" '
-        'step="%s"></label>' % (_e(lab), n, "%g" % live[n], "%g" % live[n], lo, hi,
-                                "1" if integer else "any")
+        '<label><span class="lt">%s<b>live %s</b></span><input type="number" name="s_%s" '
+        'value="%s" data-live="%s" min="%g" max="%g" step="%s"></label>'
+        % (_e(lab), "%g" % live[n], n, "%g" % live[n], "%g" % live[n], lo, hi,
+           "1" if integer else "any")
         for n, (_m, _c, lo, hi, integer, lab) in ar.SETTINGS.items())
     err = ('<div class="err">%s</div>' % "<br>".join(_e(x) for x in errors)) if errors else ""
     return """<div class="card"><h3>New replay<span>%(n)d snapshots · %(first)s → %(last)s</span></h3>
@@ -88,28 +96,27 @@ def form_card(live: dict, dates: list, errors: list) -> str:
 <label>From<input type="date" name="from" value="%(first)s" min="%(first)s" max="%(last)s"></label>
 <label>To<input type="date" name="to" value="%(last)s" min="%(first)s" max="%(last)s"></label>
 <label class="wide">Label (optional)<input type="text" name="label" maxlength="120"></label>
-<button type="submit">Queue replay</button></form>
-<p class="note">Each replay runs the live planner from an empty $%(cash)s book with only the
-changed values swapped in, next to the live settings over the same dates. A difference of
-%(noise)g point or less is within noise. Replays only read snapshots; nothing here changes a
-live setting.</p></div>
-<script>document.querySelectorAll('.lab [data-live]').forEach(function(el){
-function f(){el.classList.toggle('chg',String(el.value)!==el.dataset.live&&
-!(el.type==='number'&&parseFloat(el.value)===parseFloat(el.dataset.live)));}
-el.addEventListener('input',f);el.addEventListener('change',f);});</script>""" % {
+<div class="acts"><button type="submit">Queue replay</button>
+<button type="button" class="ghost" id="lab-reset">Reset to live</button>
+<span class="nchg" id="lab-nchg" aria-live="polite" aria-atomic="true"></span></div></form>
+<p class="note">Live values are read from the code; change them in a commit. Each replay runs
+the live planner from an empty $%(cash)s book with only the changed values swapped in, next to
+the live settings over the same dates. A difference of %(noise)g point or less is within noise.
+Replays only read snapshots; nothing here changes a live setting.</p></div>
+<script>(function(){var els=document.querySelectorAll('.lab [data-live]'),
+n=document.getElementById('lab-nchg');
+function f(el){el.classList.toggle('chg',String(el.value)!==el.dataset.live&&
+!(el.type==='number'&&parseFloat(el.value)===parseFloat(el.dataset.live)));
+var b=el.parentNode.querySelector('.lt b');if(b&&el.dataset.name)
+b.textContent=el.classList.contains('chg')?'live: '+el.dataset.name:'live';}
+function count(){var c=document.querySelectorAll('.lab .chg').length;
+n.textContent=c?c+' changed':'';}
+els.forEach(function(el){function g(){f(el);count();}
+el.addEventListener('input',g);el.addEventListener('change',g);});
+document.getElementById('lab-reset').addEventListener('click',function(){
+els.forEach(function(el){el.value=el.dataset.live;f(el);});count();});})();</script>""" % {
         "n": len(dates), "first": first, "last": last, "err": err, "opts": "".join(opts),
         "nums": nums, "cash": "{:,.0f}".format(ar.START_CASH), "noise": ar.NOISE_PTS}
-
-
-def live_card(live: dict) -> str:
-    rows = "".join('<tr><td class="l">%s</td><td>%s</td></tr>' % (_e(lab), "%g" % live[n])
-                   for n, (*_x, lab) in ar.SETTINGS.items())
-    rows += "".join('<tr><td class="l">%s</td><td>%s</td></tr>'
-                    % (ar.FORMULA_LABELS[k],
-                       _e(ar.FORMULAS[k][v].replace(" (live)", "")))
-                    for k, v in ar.LIVE_FORMULAS.items())
-    return ('<div class="card"><h3>Live settings<span>read from the code; change them in a '
-            'commit</span></h3><table>%s</table></div>' % rows)
 
 
 def _curve_svg(curve: list) -> str:
@@ -243,9 +250,9 @@ def render(lab_dir: str, result_id: str = None, errors: list = None) -> str:
         if done:
             res = _read(os.path.join(lab_dir, "results", done[-1]["id"] + ".json"))
     decisions = _read(os.path.join(os.path.dirname(lab_dir.rstrip("/")), DECISIONS)) or []
-    body = ('<style>%s</style><div class="lab"><div class="grid-main"><div class="stack">%s%s'
+    body = ('<style>%s</style><div class="lab"><div class="grid-main"><div class="stack">%s'
             '</div><div class="stack">%s</div></div>%s%s</div>'
-            % (CSS, form_card(live, dates, errors or []), live_card(live), result_card(res),
+            % (CSS, form_card(live, dates, errors or []), result_card(res),
                log_card(log, waiting), decisions_card(decisions)))
     if waiting:
         body += '<script>setTimeout(function(){location.reload();},5000);</script>'

@@ -9,7 +9,9 @@ only presentation: the theme toggle, the chart's range buttons and hover, and so
 Book within each sector. Nothing it does reaches the agent.
 """
 
+import datetime
 import html
+import re
 
 # The Robinhood feather, as a mask: the circle opaque, the feather cut out. Built 2026-10-08
 # from Robinhood's "Robinhood Chain Icon.png" (their Webflow CDN, 360px, downloaded with the
@@ -109,6 +111,11 @@ border-radius:9px;padding:5px 10px;white-space:nowrap;font-size:12px}
 .grid-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:12px;margin-bottom:12px}
 .grid-main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.acct .day{margin-bottom:4px}.acct .since{margin-top:3px}
+table.movers{width:100%;border-collapse:collapse;font-size:12px}table.movers td{padding:4px 0;border-top:1px solid var(--line)}
+table.movers tr:first-child td{border-top:0}table.movers .mb{width:34%;padding:0 12px}
+.mb div{position:relative;height:6px;border-radius:3px;background:var(--soft)}
+.mb i{position:absolute;top:0;height:6px;border-radius:3px}.mb .z{left:50%;top:-2px;width:1px;height:10px;background:var(--dim)}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .big{font-size:30px;font-weight:700;letter-spacing:-1px;margin:4px 0 6px}
 /* account card (2026-11-12): bigger value and lines, no 'Where the money is' label */
@@ -163,11 +170,14 @@ li.urgent{color:var(--down);font-weight:600}
 .tr:first-child{border-top:0}
 table.list{width:100%;border-collapse:collapse;font-size:12px}
 table.list th{font-weight:400;color:var(--dim);text-align:left;padding:5px 4px;font-size:11px}
+table.list th.num{text-align:right}
 table.list td{padding:6px 4px;border-top:1px solid var(--line);vertical-align:top}
 .row{padding:8px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
 .k{font-size:11px;padding:1px 7px;border-radius:6px;background:var(--card2);color:var(--mid);margin-right:6px}
 footer{margin-top:16px;font-size:11px;color:var(--dim);text-align:center}
-@media (max-width:980px){.grid-top,.grid-main{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:980px){.grid-top,.grid-main{grid-template-columns:minmax(0,1fr)}
+/* one column: Coming up and the analyst go above the Book, the movers below it */
+.grid-main .stack{display:contents}.grid-main .stack>.card{order:-1}.grid-main .stack>.card.mvc{order:1}}
 .show-sm{display:none}.nw{white-space:nowrap}
 @media (max-width:640px){
 .strip{grid-template-columns:repeat(2,minmax(0,1fr))}.strip .cell:nth-child(odd){border-left:0}
@@ -395,6 +405,44 @@ def _e(s) -> str:
 STATUS = ""
 
 
+# Dates for people (2026-12-24): files, plans and planner notes carry 2026-12-23; every page
+# shows Dec 23, and adds the year only when it is not this one. Done once here, on the text
+# and tooltips only, so links, form values, scripts and file paths keep the real date.
+_SKIP_OR_TAG = re.compile(r"(<script\b.*?</script>|<style\b.*?</style>|<[^>]*>)", re.S)
+_TITLE_ATTR = re.compile(r'(\btitle=")([^"]*)(")')
+_ISO = r"(20\d\d)-([01]\d)-([0-3]\d)"
+_RANGE = re.compile(r"(?<![\w/-])" + _ISO + r"\.\.(?:(20\d\d)-)?([01]\d)-([0-3]\d)(?![\w/-])")
+_DATE = re.compile(r"(?<![\w/-])" + _ISO + r"(?![\w/-])")
+
+
+def human_dates(text: str, today: datetime.date = None) -> str:
+    """`text` (HTML) with ISO dates shown as 'Dec 23', or 'Dec 23, 2025' in another year."""
+    this = (today or datetime.date.today()).year
+
+    def one(y, m, d):
+        try:
+            day = datetime.date(int(y), int(m), int(d))
+        except ValueError:
+            return "%s-%s-%s" % (y, m, d)
+        return day.strftime("%b %-d") + ("" if day.year == this else ", %d" % day.year)
+
+    def plain(s):
+        s = _RANGE.sub(lambda r: "%s to %s" % (one(*r.group(1, 2, 3)), one(
+            r.group(4) or r.group(1), r.group(5), r.group(6))), s)
+        return _DATE.sub(lambda r: one(*r.groups()), s)
+
+    out = []
+    for part in _SKIP_OR_TAG.split(text):
+        if part.startswith(("<script", "<style")):
+            out.append(part)
+        elif part.startswith("<"):
+            out.append(_TITLE_ATTR.sub(lambda r: r.group(1) + plain(r.group(2)) + r.group(3),
+                                       part))
+        else:
+            out.append(plain(part))
+    return "".join(out)
+
+
 def page(title: str, active: str, body: str, *, base: str = "", status: str = "",
          crumb: str = "", refresh: bool = True, parents: list = None,
          context: str = "") -> str:
@@ -424,6 +472,6 @@ def page(title: str, active: str, body: str, *, base: str = "", status: str = ""
 %(body)s
 </main></div></body></html>
 """ % {"refresh": '\n<meta http-equiv="refresh" content="300">' if refresh else "",
-       "title": _e(title), "css": CSS, "js": JS, "silk": SILK, "nav": nav, "crumb": crumb_html,
-       "status": status or STATUS, "body": body, "logo": LOGO_MASK,
+       "title": human_dates(_e(title)), "css": CSS, "js": JS, "silk": SILK, "nav": nav, "crumb": crumb_html,
+       "status": status or STATUS, "body": human_dates(body), "logo": LOGO_MASK,
        "theme_icon": THEME_ICON}

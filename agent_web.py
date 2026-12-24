@@ -325,6 +325,29 @@ def verdict(plan: dict, failed: bool = False, live: bool = False) -> str:
     return "%s %s %s" % (word, noun, "placed" if live else "planned")
 
 
+def run_count(plan: dict, failed: bool = False) -> str:
+    """verdict() short enough for the dashboard's tile on a phone: "2 orders"."""
+    if failed:
+        return "Failed"
+    if plan.get("refusals"):
+        return "Refused"
+    n = len(plan.get("items") or [])
+    return "%d order%s" % (n, "" if n == 1 else "s") if n else "No orders"
+
+
+def run_mix(items: list, live: bool = False) -> str:
+    """What those orders were: "1 cancel · 1 sell", buys by name when there are few."""
+    n = lambda a: sum(1 for i in items if i["action"] == a)
+    buys = [i["ticker"] for i in items if i["action"] == "place_buy"]
+    parts = ["%d %s%s" % (c, w, "" if c == 1 else "s")
+             for c, w in ((n("cancel"), "cancel"), (n("place_sell"), "sell")) if c]
+    if buys:
+        parts.append("buy " + ", ".join(buys) if len(buys) <= 3 else "%d buys" % len(buys))
+    if not parts:
+        return "nothing to do"
+    return " · ".join(parts) + ("" if live else " (planned)")
+
+
 def insider_tags(plan: dict, snapshot_dir: str) -> dict:
     """{ticker: tag} for holdings and today's buys. Report-only; never raises.
 
@@ -463,21 +486,60 @@ def _dollars(v) -> str:
     return "%s$%s" % ("−" if v < 0 else "", "{:,.0f}".format(abs(v)))
 
 
+def moves(book: list) -> list:
+    """[{ticker, dollars, pct}] for today's price change of each holding, best first."""
+    out = []
+    for b in book or []:
+        chg, p = b.get("change_pct"), b.get("price")
+        if chg is None or not p or chg <= -100:
+            continue
+        out.append({"ticker": b["ticker"], "pct": round(chg, 2),
+                    "dollars": round((b.get("shares") or 0) * p * chg / (100.0 + chg), 2)})
+    return sorted(out, key=lambda m: (-m["dollars"], m["ticker"]))
+
+
+def movers_card(plan: dict) -> str:
+    """Today's price moves in dollars, best to worst, the bar against the largest one."""
+    ms = moves(plan.get("positions"))
+    if not ms:
+        return ""
+    top = max(abs(m["dollars"]) for m in ms) or 1.0
+    rows = []
+    for m in ms:
+        w, up = abs(m["dollars"]) / top * 50, m["dollars"] >= 0
+        rows.append('<tr><td><b>%s</b></td><td class="num muted">%s</td><td class="mb"><div>'
+                    '<i class="z"></i><i style="left:%.1f%%;width:%.1f%%;background:var(--%s)">'
+                    '</i></div></td><td class="num %s">%s</td></tr>'
+                    % (_e(m["ticker"]), _pct(m["pct"]), 50 if up else 50 - w, w,
+                       "up" if up else "down", "pos" if up else "neg",
+                       _money(m["dollars"], True)))
+    n_up = sum(1 for m in ms if m["dollars"] > 0)
+    n_dn = sum(1 for m in ms if m["dollars"] < 0)
+    return ('<div class="card mvc"><h3>Movers<span title="price change on the day times the '
+            'shares held">%s · %d up · %d down</span></h3><table class="movers">%s</table></div>'
+            % (_e(_long_date(plan.get("generated_for"))[:-6]), n_up, n_dn, "".join(rows)))
+
+
+def day_change(plan: dict, history: list):
+    """(dollars, percent, prior date) since the run before the plan's, deposits and
+    withdrawals taken out, or None. Same sum as the chart's tooltip."""
+    day = plan.get("generated_for") or ""
+    prior = [r for r in history if r.get("account_value") and (r.get("date") or "") < day]
+    if not prior or not plan.get("account_value"):
+        return None
+    prev = max(prior, key=lambda r: r["date"])
+    today = next((r for r in history if r.get("date") == day), {})
+    chg = plan["account_value"] - (today.get("flow") or 0) - prev["account_value"]
+    return chg, chg / prev["account_value"] * 100, prev["date"]
+
+
 def impact(plan: dict) -> dict:
     """The holding that moved the book most today: {ticker, dollars, pct} or {}.
 
     Its dollar move is shares x today's price change, from the snapshot's change_pct.
     Stored with the day's history row for the chart's tooltip.
     """
-    best = {}
-    for b in plan.get("positions") or []:
-        chg, p = b.get("change_pct"), b.get("price")
-        if chg is None or not p or chg <= -100:
-            continue
-        dollars = b["shares"] * p * chg / (100.0 + chg)
-        if not best or abs(dollars) > abs(best["dollars"]):
-            best = {"ticker": b["ticker"], "dollars": round(dollars, 2), "pct": round(chg, 2)}
-    return best
+    return max(moves(plan.get("positions")), key=lambda m: abs(m["dollars"]), default={})
 
 
 def chart_data(history: list) -> dict:
@@ -569,6 +631,17 @@ def account_card(plan: dict, history: list, book: list, committed: float) -> str
               _pct(abs(pct["Book"]), 2).lstrip("+"),
               " · ".join("%s %s" % (k, _pct(v)) for k, v in pct.items() if k != "Book"))
            if pct else '<div class="hl muted">return starts after two runs</div>')
+    if pct:
+        ret += ('<div class="muted small since">since %s, deposits excluded</div>'
+                % _short_day(perf["start"]))
+    d = day_change(plan, history)
+    if d:
+        ret = ('<div class="hl day" title="change since the run on %s, deposits excluded"><span '
+               'class="pill %s">%s %s</span> <b class="%s">%s</b> <span class="muted">%s</span>'
+               '</div>' % (d[2], "up" if d[0] >= 0 else "down", "↑" if d[0] >= 0 else "↓",
+                           _pct(abs(d[1]), 2).lstrip("+"), "pos" if d[0] >= 0 else "neg",
+                           _money(d[0], True),
+                           _e(_long_date(plan.get("generated_for"))[:-6]))) + ret
     today = next((r for r in history if r.get("date") == plan.get("generated_for")), {})
     dep = _cash_pill(today, *income_total(history))
     return ('<div class="card acct"><div class="muted">Account value</div><div class="big">%s</div>'
@@ -878,11 +951,11 @@ def coming_up(plan: dict, alerts: list = None, stale: list = None, flags: dict =
         first.append(("urgent", "<b>%s</b> red-flag SEC filing (%s): report-only, worth a look"
                       % (_e(t), _e("; ".join("%s %s, %s" % (
                           "8-K item " + ", ".join(f["items"]) if f.get("items") else f["form"],
-                          f["date"][5:], f["flag"]) for f in fs[:2])))))
+                          f["date"], f["flag"]) for f in fs[:2])))))
     for t, fs in alerts or []:
         first.append(("urgent", "<b>%s</b> SEC deal filing (%s): add the offer to deals.json "
                       "if it is a cash deal for %s"
-                      % (_e(t), _e(", ".join("%s %s" % (f["form"], f["date"][5:])
+                      % (_e(t), _e(", ".join("%s %s" % (f["form"], f["date"])
                                              for f in fs[:2])), _e(t))))
     for b in plan.get("positions") or []:
         t = _e(b["ticker"])
@@ -1137,9 +1210,8 @@ def render(plan: dict, history: list, runs: list, *, next_run: str = "",
                 else '<div class="cell">%s</div>' % inner)
 
     tiles = "".join((
-        tile("Last run", _e(verdict(plan, failed, live)),
-             (", ".join(_e(i["ticker"]) for i in items if i["action"] == "place_buy")[:60]
-              or "no buys") + _run_when(plan, runs), href="runs.html"),
+        tile("Last run", _e(run_count(plan, failed)), _e(run_mix(items, live))
+             + _run_when(plan, runs), href="runs.html"),
         tile("Slots", "%d / %d" % (len(book), SLOT_COUNT),
              ("+%d pending · " % n_new if n_new else "") + "%.0f%% invested" % invested),
         tile("Free cash", _dollars(free), "%s held for buys" % _dollars(committed)
@@ -1158,7 +1230,8 @@ def render(plan: dict, history: list, runs: list, *, next_run: str = "",
                                                  filed={t for t, _ in alerts or []},
                                                  base=plan.get("generated_for")),
                           BOOK_KEY,
-                          coming_up_card(coming_up(plan, alerts, stale_deals(plan), flags, earnings)), analyst_card(analyst))
+                          coming_up_card(coming_up(plan, alerts, stale_deals(plan), flags, earnings)),
+                          analyst_card(analyst) + movers_card(plan))
             + '<footer>Generated %s · refreshes every 5 minutes</footer>' % _e(now))
     return web_theme.page("RH Agent", "dashboard", body,
                           crumb="Dashboard", context=_long_date(plan.get("generated_for")),
@@ -1250,7 +1323,7 @@ def trades_page(trades: list, live: bool = False, today: str = None) -> str:
         '<td class="num hide-sm">%g</td><td class="num hide-sm">$%.2f → $%.2f</td>'
         '<td class="num %s">%s</td><td class="num %s">%s</td><td class="hide-sm" '
         'style="width:150px">%s</td></tr>'
-        % (_e(t["ticker"]), _reason_pill(t["reason"]), _e(t["opened"][5:]), _e(t["closed"][5:]),
+        % (_e(t["ticker"]), _reason_pill(t["reason"]), _e(t["opened"]), _e(t["closed"]),
            t["days"], t["shares"], t["entry"], t["exit"], "neg" if t["pnl"] < 0 else "pos",
            _money(t["pnl"], True), "neg" if t["return_pct"] < 0 else "pos",
            _pct(t["return_pct"]), rbar(t["return_pct"]))
@@ -1655,7 +1728,7 @@ def _run_strip(plan: dict, rows: list, runs: list) -> str:
          % (n_cx, "" if n_cx == 1 else "s", len(sells), "" if len(sells) == 1 else "s",
             len(buys), "" if len(buys) == 1 else "s")),
         ("Sells if all fill", _dollars2(sum(r["total"] for r in sells)) if sells else "—",
-         "neg" if sells else "", "%d exit%s %s" % (len(sells), "" if len(sells) == 1 else "s",
+         "", "%d exit%s %s" % (len(sells), "" if len(sells) == 1 else "s",
                                                    "working" if placed else "planned")),
         ("Buys reserved", _dollars2(sum(r["total"] for r in buys)) if buys else "—", "",
          ", ".join(r["ticker"] for r in buys) or "no buys"),

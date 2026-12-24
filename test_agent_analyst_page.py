@@ -41,7 +41,7 @@ class TestPages(unittest.TestCase):
         self.assertIn('<a href="2026-10-07.html">‹ Oct 7</a>', mid)
         self.assertIn('<a href="2026-10-09.html">Oct 9 ›</a>', mid)
         self.assertIn('<a href="../index.html">← Report</a>', mid)
-        self.assertIn("Headline &lt;2026-10-08&gt;", mid)            # escaped
+        self.assertIn("Headline &lt;Oct 8", mid)            # escaped
         self.assertIn('<span class="pill weekly">weekly</span>', mid)  # archive marks Friday
         self.assertIn('href="../trades.html"', mid)                    # shared sidebar
         self.assertTrue(os.path.exists(os.path.join(d, "web", "analyst", "latest.html")))

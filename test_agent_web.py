@@ -80,7 +80,8 @@ class TestRender(unittest.TestCase):
         plan = _plan(items=[{"action": "place_buy", "ticker": "HRTG", "shares": 1,
                              "limit_price": 33.99, "rule": "top-up"}])
         page = aw.render(plan, [], [])
-        self.assertIn("One buy planned", page)            # the Today tile
+        self.assertIn("1 order", page)                    # the Last run tile
+        self.assertIn("(planned)", page)
         self.assertNotIn("Buy 1 <b>HRTG</b>", page)
         runs = aw.runs_page([], plan=plan)
         self.assertIn("<h3>Latest run<", runs)
@@ -149,7 +150,7 @@ class TestRender(unittest.TestCase):
         self.assertEqual(page.count("<b>FRO</b>"), 3)     # one order row, cut, watch
         self.assertIn("replaces the old order:", page)
         self.assertIn("<h3>Estimate cuts", page)
-        self.assertIn('<td class="num muted">2026-10-12</td>', page)
+        self.assertIn('<td class="num muted">Oct 12', page)
         self.assertIn("<h3>Exits under watch", page)
         self.assertIn('title="2 of 3 snapshots"', page)
         self.assertIn('<div class="call"><b>Slot empty.</b> nothing passes.', page)
@@ -579,7 +580,7 @@ class TestTradesSection(unittest.TestCase):
         self.assertIn("By reason", page)
         self.assertIn("Realized P&amp;L over time", page)
         self.assertIn('<span class="pill up" title="fair-value exit">fair-value exit</span>', page)
-        self.assertIn("09-04 → 09-15 · 11d", page)
+        self.assertRegex(page, r"Sep 4(, 2026)? → Sep 15(, 2026)? · 11d")
         self.assertIn("$45.52 → $42.74", page)
         self.assertIn("LPG / NVO", page)                # best / worst
         self.assertIn("1.4×", page)                      # 30.94 won / 22.26 lost
@@ -716,6 +717,57 @@ class TestBackground(unittest.TestCase):
         self.assertIn("prefers-reduced-motion:reduce", web_theme.SILK)
         self.assertIn("document.hidden", web_theme.SILK)
         self.assertNotIn("http", web_theme.SILK)       # nothing is fetched from outside
+
+
+class TestDashboardGlance(unittest.TestCase):
+    """2026-12-24: the day's change, the movers, the short run tile and readable dates."""
+    BOOK = [{"ticker": "UP", "shares": 10, "price": 11.0, "change_pct": 10.0},
+            {"ticker": "DN", "shares": 10, "price": 18.0, "change_pct": -10.0},
+            {"ticker": "NA", "shares": 10, "price": 18.0, "change_pct": None}]
+
+    def test_day_change_takes_out_deposits(self):
+        plan = {"generated_for": "2026-12-23", "account_value": 1110.0}
+        hist = [{"date": "2026-12-21", "account_value": 900.0},
+                {"date": "2026-12-22", "account_value": 1000.0},
+                {"date": "2026-12-23", "account_value": 1110.0, "flow": 100.0}]
+        self.assertEqual(aw.day_change(plan, hist), (10.0, 1.0, "2026-12-22"))
+        self.assertIsNone(aw.day_change(plan, hist[2:]))
+        card = aw.account_card(plan, hist, [], 0.0)
+        self.assertIn("+$10.00", card)
+        self.assertIn("Wed Dec 23", card)
+
+    def test_movers_best_to_worst(self):
+        self.assertEqual([(m["ticker"], m["dollars"]) for m in aw.moves(self.BOOK)],
+                         [("UP", 10.0), ("DN", -20.0)])
+        card = aw.movers_card({"generated_for": "2026-12-23", "positions": self.BOOK})
+        self.assertLess(card.index("<b>UP</b>"), card.index("<b>DN</b>"))
+        self.assertIn("Wed Dec 23 · 1 up · 1 down", card)
+        self.assertEqual(aw.movers_card({"positions": []}), "")
+        self.assertEqual(aw.impact({"positions": self.BOOK})["ticker"], "DN")
+
+    def test_run_tile_is_short_and_says_what_the_orders_were(self):
+        items = [{"action": "cancel", "ticker": "SFD"}, {"action": "place_sell", "ticker": "SFD"}]
+        self.assertEqual(aw.run_count({"items": items}), "2 orders")
+        self.assertEqual(aw.run_mix(items, True), "1 cancel · 1 sell")
+        self.assertEqual(aw.run_mix([{"action": "place_buy", "ticker": "A"}]), "buy A (planned)")
+        self.assertEqual(aw.run_mix([{"action": "place_buy", "ticker": "A"}] * 4, True), "4 buys")
+        self.assertEqual((aw.run_count({}), aw.run_mix([])), ("No orders", "nothing to do"))
+        self.assertEqual(aw.run_count({"refusals": ["x"]}), "Refused")
+        self.assertEqual(aw.run_count({}, failed=True), "Failed")
+
+    def test_dates_read_as_words_only_where_people_see_them(self):
+        import datetime
+        import web_theme
+        h = lambda s: web_theme.human_dates(s, datetime.date(2026, 12, 24))
+        self.assertEqual(h("<b>2026-12-03</b> to 2027-01-15"), "<b>Dec 3</b> to Jan 15, 2027")
+        self.assertEqual(h("2026-08-14..10-28 and 2026-08-14..2026-12-23."),
+                         "Aug 14 to Oct 28 and Aug 14 to Dec 23.")
+        self.assertEqual(h('<i title="2026-12-03 x">2026-12-24 07:43 ET</i>'),
+                         '<i title="Dec 3 x">Dec 24 07:43 ET</i>')
+        for same in ('<a href="2026-12-03.html">x</a>', '<input value="2026-12-03">',
+                     '<script>var d="2026-12-03"</script>', "~/runs/2026-12-03/run.log",
+                     "id-2026-12-03", "2026-13-40"):
+            self.assertEqual(h(same), same)
 
 
 if __name__ == "__main__":

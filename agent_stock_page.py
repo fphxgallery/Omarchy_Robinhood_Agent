@@ -210,7 +210,7 @@ def chart_svg(series: list, fills: list) -> str:
     ticks = "".join('<text x="%d" y="%.1f" class="ax">%.2f</text>' % (L - 6, y(v) + 3, v)
                     for v in (lo + pad, (lo + hi) / 2, hi - pad))
     dates = "".join('<text x="%.1f" y="%d" class="ax" text-anchor="middle">%s</text>'
-                    % (x(i), H - 6, pts[i]["date"][5:]) for i in sorted({0, n // 2, n - 1}))
+                    % (x(i), H - 6, pts[i]["date"]) for i in sorted({0, n // 2, n - 1}))
     return ('<svg viewBox="0 0 %d %d" class="schart" role="img" aria-label="price history">'
             '<style>.schart polyline{fill:none;stroke-width:1.6}.schart .p{stroke:var(--accent);'
             'stroke-width:2}.schart .fv{stroke:var(--up)}.schart .bb{stroke:var(--up);'
@@ -407,7 +407,7 @@ def news_card(news: list) -> str:
     rows = "".join(
         '<div class="nw-row"%s><div class="nw-meta">%s%s</div><div class="nw-h">%s%s</div></div>'
         % ("" if n < NEWS_ROWS else ' style="display:none"',
-           _e((x.get("when") or "")[5:10]), " · " + _e(x["source"]) if x.get("source") else "",
+           _e((x.get("when") or "")[:10]), " · " + _e(x["source"]) if x.get("source") else "",
            _e(x.get("headline")), "".join(' <span class="pill down">%s</span>' % _e(f.upper())
                                           for f in x.get("flags") or []))
         for n, x in enumerate(news[:NEWS_FIT_MAX]))
@@ -453,10 +453,6 @@ _KIND = {"fill": ("filled", "up", 0), "order": ("order", "accent", 1), "note": (
          "analyst": ("analyst", "warn", 3)}
 
 
-def _day(d: str, full: bool) -> str:
-    return d if full or len(d) < 10 else d[5:]
-
-
 def figures_card(t: str, r: dict, limit=None) -> str:
     """The gate figures, newest first; `limit` rows with a link to the rest, or all."""
     rows = r["figures"][::-1]
@@ -465,7 +461,7 @@ def figures_card(t: str, r: dict, limit=None) -> str:
         '<tr><td class="nw">%s</td><td class="num">%s</td><td class="num">%s</td>'
         '<td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
         '<td class="num">%s%s</td></tr>'
-        % (_day(f["date"], not limit), _f(f["pe"]), _f(f["forward_pe"]),
+        % (f["date"], _f(f["pe"]), _f(f["forward_pe"]),
            _f(f["roe_pct"], "%.1f"), _f(f["debt_eq"]), _f(f["profit_margin_pct"], "%.1f"),
            _e(f["status"]), ' <span class="pill down">%s</span>' % _e("/".join(f["broken"]))
            if f["broken"] else "")
@@ -535,8 +531,8 @@ def timeline_card(t: str, r: dict, limit=None, fit=False) -> str:
     body = "".join(
         '<tr><td class="muted nw">%s</td><td><span class="pill %s">%s</span></td>'
         '<td class="wrap">%s%s</td></tr>'
-        % (_e(_day(x["d"], not limit)) if x["n"] == 1 else "%s – %s" % (
-            _e(_day(x["first"], not limit)), _e(_day(x["d"], not limit))),
+        % (_e(x["d"]) if x["n"] == 1 else "%s – %s" % (
+            _e(x["first"]), _e(x["d"])),
            _KIND[x["k"]][1], _KIND[x["k"]][0], _e(x["t"]),
            ' <span class="muted small">×%d</span>' % x["n"] if x["n"] > 1 else "")
         for x in shown)

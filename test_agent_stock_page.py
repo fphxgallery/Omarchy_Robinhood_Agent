@@ -104,7 +104,7 @@ class TestOverflow(_Runs):
             sp.write_pages(self.runs, web, plan)
         full = open(os.path.join(web, "stock", "ABC-timeline.html")).read()
         self.assertEqual(full.count('<span class="pill'), 7)
-        self.assertIn("2026-11-09", full)                     # full dates on the long page
+        self.assertIn("Nov 9", full)
         self.assertTrue(os.path.exists(os.path.join(web, "stock", "ABC-figures.html")))
 
     def test_no_overflow_page_when_it_fits(self):

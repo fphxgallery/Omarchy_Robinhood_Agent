@@ -467,7 +467,7 @@ class TestBenchmarks(unittest.TestCase):
         self.assertIn('id="lg-book" class="neg">−2.0%</b>', page)   # legend: return over ALL
         self.assertIn('id="lg-spy" class="pos">+2.3%</b>', page)
         self.assertIn('<button data-vs="iwn" class="on">vs IWN</button>', page)
-        self.assertIn('<span class="muted">SPY +2.3% · IWN −2.0%</span>', page)
+        self.assertIn('<div class="muted small">SPY +2.3% · IWN −2.0%</div>', page)
         data = json.loads(page.split('id="chart-data">')[1].split("</script>")[0])
         self.assertEqual(data["dates"], ["2026-09-15", "2026-10-05"])
         self.assertEqual(data["rebuilt"], [True, False])
@@ -725,16 +725,39 @@ class TestDashboardGlance(unittest.TestCase):
             {"ticker": "DN", "shares": 10, "price": 18.0, "change_pct": -10.0},
             {"ticker": "NA", "shares": 10, "price": 18.0, "change_pct": None}]
 
-    def test_day_change_takes_out_deposits(self):
+    def test_period_changes_take_out_deposits(self):
         plan = {"generated_for": "2026-12-23", "account_value": 1110.0}
-        hist = [{"date": "2026-12-21", "account_value": 900.0},
-                {"date": "2026-12-22", "account_value": 1000.0},
-                {"date": "2026-12-23", "account_value": 1110.0, "flow": 100.0}]
-        self.assertEqual(aw.day_change(plan, hist), (10.0, 1.0, "2026-12-22"))
-        self.assertIsNone(aw.day_change(plan, hist[2:]))
-        card = aw.account_card(plan, hist, [], 0.0)
-        self.assertIn("+$10.00", card)
-        self.assertIn("Wed Dec 23", card)
+        hist = [{"date": "2026-12-21", "account_value": 800.0, "bench": {"SPY": 100, "IWN": 50}},
+                {"date": "2026-12-22", "account_value": 1000.0, "bench": {"SPY": 110, "IWN": 50}},
+                {"date": "2026-12-23", "account_value": 1110.0, "flow": 100.0,
+                 "bench": {"SPY": 121, "IWN": 49}}]
+        day, week, month = aw.period_changes(plan, hist)
+        self.assertEqual((day["dollars"], round(day["pct"], 4), day["since"]),
+                         (10.0, 1.0, "2026-12-22"))
+        self.assertEqual({k: round(v, 4) for k, v in day["bench"].items()},
+                         {"SPY": 10.0, "IWN": -2.0})
+        self.assertEqual((week["dollars"], round(week["pct"], 4), week["since"]),
+                         (210.0, 26.25, "2026-12-21"))     # 1.25 x 1.01
+        self.assertEqual(aw.period_changes(plan, hist[2:]), [])
+        self.assertIn("return starts after two runs", aw.account_card(plan, hist[2:], [], 0.0))
+
+    def test_periods_match_the_chart(self):
+        hist = [{"date": "2026-%02d-%02d" % (10 + i // 28, 1 + i % 28), "flow": 50.0 * (i == 20),
+                 "account_value": 1000.0 + 7 * i + 50 * (i >= 20),
+                 "bench": {"SPY": 100.0 + i, "IWN": 90.0 - i}} for i in range(40)]
+        plan = {"generated_for": hist[-1]["date"], "account_value": hist[-1]["account_value"]}
+        book = aw.performance(hist)["series"]["Book"]
+        for c, keep in zip(aw.period_changes(plan, hist), (2, 6, 22)):   # the chart's windows
+            self.assertAlmostEqual(c["pct"], (book[-1] / book[-keep] - 1) * 100)
+            self.assertEqual(c["since"], hist[-keep]["date"])
+
+    def test_account_card_shows_one_change_and_no_since_date(self):
+        plan = {"generated_for": "2026-12-23", "account_value": 1110.0}
+        card = aw.account_card(plan, [{"date": "2026-12-22", "account_value": 1000.0}], [], 0.0)
+        self.assertEqual(card.count('<div class="chg"'), 3)
+        self.assertEqual(card.count(" hidden>"), 2)
+        self.assertNotIn("since", card)
+        self.assertNotIn("Dec 2", card)
 
     def test_movers_best_to_worst(self):
         self.assertEqual([(m["ticker"], m["dollars"]) for m in aw.moves(self.BOOK)],

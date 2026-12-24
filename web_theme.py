@@ -111,7 +111,7 @@ border-radius:9px;padding:5px 10px;white-space:nowrap;font-size:12px}
 .grid-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:12px;margin-bottom:12px}
 .grid-main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
-.acct .day{margin-bottom:4px}.acct .since{margin-top:3px}
+.acct .top{display:flex;justify-content:space-between;align-items:baseline}.acct .chg .small{margin-top:3px}
 table.movers{width:100%;border-collapse:collapse;font-size:12px}table.movers td{padding:4px 0;border-top:1px solid var(--line)}
 table.movers tr:first-child td{border-top:0}table.movers .mb{width:34%;padding:0 12px}
 .mb div{position:relative;height:6px;border-radius:3px;background:var(--soft)}
@@ -124,8 +124,8 @@ table.movers tr:first-child td{border-top:0}table.movers .mb{width:34%;padding:0
 .alloc{display:flex;gap:3px;margin:8px 0 10px}.alloc span{height:10px;border-radius:3px;min-width:3px}
 .legend{width:100%;border-collapse:collapse;font-size:12px}.legend td{padding:3px 0}
 .legend .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
-.range button,.vsbtn button{background:none;border:0;color:var(--dim);font:inherit;font-size:12px;padding:2px 7px;border-radius:6px;cursor:pointer}
-.range button.on,.vsbtn button.on{background:var(--accent-bg);color:var(--accent)}
+.range button,.vsbtn button,.period button{background:none;border:0;color:var(--dim);font:inherit;font-size:12px;padding:2px 7px;border-radius:6px;cursor:pointer}
+.range button.on,.vsbtn button.on,.period button.on{background:var(--accent-bg);color:var(--accent)}
 /* Performance card (2026-11-12): legend in the header, switch for the shaded benchmark */
 .card h3 .ptitle{display:flex;align-items:baseline;gap:6px 22px;flex-wrap:wrap;color:var(--ink);font-size:13px;font-weight:600}
 .card h3 .plg{display:flex;gap:4px 18px;flex-wrap:wrap}.card h3 .plg>span{color:var(--mid)}
@@ -271,7 +271,7 @@ JS = r"""
   document.addEventListener('DOMContentLoaded',function(){
     authPill();
     var btn=document.getElementById('theme');if(btn)btn.addEventListener('click',window.rhToggleTheme);
-    sortBook(); chart();
+    sortBook(); period(); chart();
   });
   function sortBook(){
     var t=document.querySelector('table.book');if(!t)return;
@@ -293,6 +293,14 @@ JS = r"""
         });
       });
     });
+  }
+  function period(){
+    var bs=document.querySelectorAll('.period button');
+    bs.forEach(function(b){b.addEventListener('click',function(){
+      bs.forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});
+      document.querySelectorAll('.acct .chg').forEach(function(c){
+        c.hidden=c.getAttribute('data-p')!==b.getAttribute('data-p')});
+    })});
   }
   function chart(){
     var el=document.getElementById('chart-data');if(!el)return;

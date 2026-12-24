@@ -520,17 +520,39 @@ def movers_card(plan: dict) -> str:
             % (_e(_long_date(plan.get("generated_for"))[:-6]), n_up, n_dn, "".join(rows)))
 
 
-def day_change(plan: dict, history: list):
-    """(dollars, percent, prior date) since the run before the plan's, deposits and
-    withdrawals taken out, or None. Same sum as the chart's tooltip."""
+PERIODS = (("1d", "1D", 1), ("1w", "1W", 5), ("1m", "1M", 21))   # runs back, as on the chart
+
+
+def period_changes(plan: dict, history: list) -> list:
+    """The account's change over each of PERIODS, deposits and withdrawals taken out:
+    [{key, label, dollars, pct, bench: {SPY: pct}, since}]. The percent is chained day to
+    day like the chart's, so the two agree; a history shorter than the period starts at its
+    first run, as the chart does. [] until there are two runs."""
     day = plan.get("generated_for") or ""
-    prior = [r for r in history if r.get("account_value") and (r.get("date") or "") < day]
-    if not prior or not plan.get("account_value"):
-        return None
-    prev = max(prior, key=lambda r: r["date"])
+    if not plan.get("account_value"):
+        return []
     today = next((r for r in history if r.get("date") == day), {})
-    chg = plan["account_value"] - (today.get("flow") or 0) - prev["account_value"]
-    return chg, chg / prev["account_value"] * 100, prev["date"]
+    rows = sorted((r for r in history if r.get("account_value") and (r.get("date") or "") < day),
+                  key=lambda r: r["date"])
+    if not rows:
+        return []
+    rows.append(dict(today, date=day, account_value=plan["account_value"]))
+    out = []
+    for key, label, back in PERIODS:
+        span = rows[-1 - back:]
+        first, last, growth = span[0], span[-1], 1.0
+        for prev, cur in zip(span, span[1:]):
+            growth *= (cur["account_value"] - (cur.get("flow") or 0)) / prev["account_value"]
+        bench = {}
+        for b in BENCHMARKS:
+            was, now = ((r.get("bench") or {}).get(b) for r in (first, last))
+            if was and now:
+                bench[b] = (now / was - 1) * 100
+        out.append({"key": key, "label": label, "since": first["date"], "bench": bench,
+                    "dollars": last["account_value"] - first["account_value"]
+                    - sum(r.get("flow") or 0 for r in span[1:]),
+                    "pct": (growth - 1) * 100})
+    return out
 
 
 def impact(plan: dict) -> dict:
@@ -605,8 +627,6 @@ SECTOR_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8",
 
 
 def account_card(plan: dict, history: list, book: list, committed: float) -> str:
-    perf = performance(history) or {}
-    pct = perf.get("pct") or {}
     acct = plan.get("account_value") or 0.0
     cash = plan.get("cash") or 0.0
     sectors = {}
@@ -626,27 +646,25 @@ def account_card(plan: dict, history: list, book: list, committed: float) -> str
     legend = "".join('<tr><td><span class="sw" style="background:%s"></span>%s</td>'
                      '<td class="num muted">%.0f%%</td><td class="num">%s</td></tr>'
                      % (c, _e(s), v / total * 100, _dollars(v)) for s, v, c in parts if v > 0)
-    ret = ('<div class="hl"><span class="pill %s">%s %s</span> <span class="muted">%s</span></div>'
-           % ("up" if pct["Book"] >= 0 else "down", "↑" if pct["Book"] >= 0 else "↓",
-              _pct(abs(pct["Book"]), 2).lstrip("+"),
-              " · ".join("%s %s" % (k, _pct(v)) for k, v in pct.items() if k != "Book"))
-           if pct else '<div class="hl muted">return starts after two runs</div>')
-    if pct:
-        ret += ('<div class="muted small since">since %s, deposits excluded</div>'
-                % _short_day(perf["start"]))
-    d = day_change(plan, history)
-    if d:
-        ret = ('<div class="hl day" title="change since the run on %s, deposits excluded"><span '
-               'class="pill %s">%s %s</span> <b class="%s">%s</b> <span class="muted">%s</span>'
-               '</div>' % (d[2], "up" if d[0] >= 0 else "down", "↑" if d[0] >= 0 else "↓",
-                           _pct(abs(d[1]), 2).lstrip("+"), "pos" if d[0] >= 0 else "neg",
-                           _money(d[0], True),
-                           _e(_long_date(plan.get("generated_for"))[:-6]))) + ret
+    changes = period_changes(plan, history)
+    pick = "".join('<button data-p="%s" aria-pressed="%s"%s>%s</button>'
+                   % (c["key"], "false" if n else "true", "" if n else ' class="on"', c["label"])
+                   for n, c in enumerate(changes))
+    pick = '<span class="period" role="group" aria-label="Period">%s</span>' % pick if pick else ""
+    ret = "".join(
+        '<div class="chg" data-p="%s"%s><div class="hl"><span class="pill %s">%s %s</span> '
+        '<b class="%s">%s</b></div><div class="muted small">%s</div></div>'
+        % (c["key"], " hidden" if n else "", "up" if c["pct"] >= 0 else "down",
+           "↑" if c["pct"] >= 0 else "↓", _pct(abs(c["pct"]), 2).lstrip("+"),
+           "pos" if c["dollars"] >= 0 else "neg", _money(c["dollars"], True),
+           " · ".join("%s %s" % (k, _pct(v)) for k, v in c["bench"].items()))
+        for n, c in enumerate(changes)) or '<div class="hl muted">return starts after two runs</div>'
     today = next((r for r in history if r.get("date") == plan.get("generated_for")), {})
     dep = _cash_pill(today, *income_total(history))
-    return ('<div class="card acct"><div class="muted">Account value</div><div class="big">%s</div>'
+    return ('<div class="card acct"><div class="top"><span class="muted">Account value</span>%s'
+            '</div><div class="big">%s</div>'
             '%s%s<div class="alloc">%s</div><table class="legend">%s</table></div>'
-            % (_money(acct), ret, dep, bar, legend))
+            % (pick, _money(acct), ret, dep, bar, legend))
 
 
 def _cash_pill(today: dict, inc: float, since: str) -> str:

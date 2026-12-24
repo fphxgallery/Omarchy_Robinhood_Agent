@@ -46,6 +46,7 @@ border:1px solid var(--accent);border-radius:8px;padding:7px 14px;font:inherit;c
 .lab td.l,.lab th.l{text-align:left}
 .lab .note{color:var(--dim);font-size:11px;white-space:normal}
 .lab .gap{margin-top:12px}
+@media (max-width:700px){.lab .gap{overflow-x:auto}.lab .lt b{flex-shrink:0}}
 .pill.better{background:var(--up-bg);color:var(--up)}.pill.worse{background:var(--down-bg);color:var(--down)}
 .pill.noise{background:var(--soft);color:var(--mid)}.pill.blocked,.pill.failed{background:var(--warn-bg);color:var(--warn)}
 .pill.queued{background:var(--accent-bg);color:var(--accent)}

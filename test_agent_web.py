@@ -706,5 +706,17 @@ class TestRankPage(unittest.TestCase):
         self.assertIn("1 within 5% of buy-below", page)
 
 
+class TestBackground(unittest.TestCase):
+    def test_every_page_has_the_background_once_and_it_respects_the_reader(self):
+        import web_theme
+        page = web_theme.page("T", "lab", "<p>x</p>")
+        self.assertEqual(page.count('<canvas id="silk" aria-hidden="true">'), 1)
+        self.assertIn("g.uniform1f(U.k,0.28)", page)
+        self.assertNotIn("SILK_K", page)
+        self.assertIn("prefers-reduced-motion:reduce", web_theme.SILK)
+        self.assertIn("document.hidden", web_theme.SILK)
+        self.assertNotIn("http", web_theme.SILK)       # nothing is fetched from outside
+
+
 if __name__ == "__main__":
     unittest.main()

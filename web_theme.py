@@ -65,6 +65,7 @@ CSS = r"""
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
 font:13px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+#silk{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .shell{display:grid;grid-template-columns:84px minmax(0,1fr);min-height:100vh}
 .side{display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 0;border-right:1px solid var(--line);
@@ -177,11 +178,62 @@ table.rk td,table.rk th{padding-left:4px;padding-right:4px}}
 .side{position:fixed;bottom:0;top:auto;left:0;right:0;height:62px;flex-direction:row;justify-content:space-around;
 border-right:0;border-top:1px solid var(--line);background:var(--bg);padding:0;z-index:5}
 .side .logo,.side .grow{display:none}main{padding:12px 12px 80px}
-.side .navs{flex-direction:row;flex:1;justify-content:space-around}.side a{width:auto;padding:6px 4px}
+.side .navs{flex-direction:row;flex:1;min-width:0;gap:0;justify-content:space-around}
+.side a{width:auto;padding:6px 2px}.side a .lb{white-space:nowrap;letter-spacing:0;font-size:9.5px}.side button{flex-shrink:0;width:36px}
 .c-stock{width:20%}.c-price{width:21%}.c-pl{width:23%}.c-exit{width:14%}table.book{font-size:11px}
 table.book .pill{padding:1px 3px;font-size:10px}
 .big{font-size:26px}.acct .big{font-size:33px}.acct .hl{font-size:14px;white-space:normal}}
 """
+
+# The page background (2026-12-23): thin drifting lines, dim at the left and brighter at the
+# right with a slight colour fringe, drawn by a small WebGL2 shader behind the cards. The
+# cards are opaque, so it shows only in the margins and gaps. The phase comes from the clock
+# and loops every 600 s, so the 5-minute refresh does not make it jump. Capped near 30 frames
+# a second, paused in a hidden tab, one still frame under reduced motion, and simply absent
+# without WebGL2. Decoration only: no page depends on it.
+SILK_STRENGTH = 0.28
+SILK = r"""<canvas id="silk" aria-hidden="true"></canvas>
+<script>(function(){
+var c=document.getElementById('silk'),root=document.documentElement,
+g=c.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,powerPreference:'low-power'});
+if(!g)return;
+var V='#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+var F=`#version 300 es
+precision highp float;uniform vec2 r;uniform float t,s,k,lt;out vec4 o;
+float ln(float f,float w,float a){float d=abs(fract(f)-.5);return smoothstep(w+a,max(w-a,0.),d);}
+void main(){
+ vec2 q=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y)/s,z=r/s,u=q/760.;
+ float T=t*6.2831853/600.;
+ float f=u.y-.62*u.x+.20*sin(u.x*2.3+T*13.)+.085*sin(u.x*3.7-u.y*2.1-T*19.)+.05*sin(u.y*4.1+u.x+T*9.);
+ f*=52.;float a=fwidth(f)*.9;
+ vec2 m=(q-z*vec2(.80+.06*sin(T*8.),.58+.10*cos(T*11.)))/(z.y*vec2(.78,.52));
+ float e=exp(-dot(m,m)),w=mix(.07,.20,e);
+ vec3 l=vec3(ln(f+.07*e,w,a),ln(f,w,a),ln(f-.07*e,w,a));
+ float b=mix(.16,1.,e)*k,v=(l.r+l.g+l.b)/3.;
+ if(lt>.5){float A=v*b*.55;o=vec4(clamp(vec3(.20)+(v-l)*.9,0.,1.)*A,A);}
+ else{vec3 h=l*mix(vec3(.61,.64,.69),vec3(1.),e)*b;o=vec4(h,max(h.r,max(h.g,h.b)));}
+}`;
+function sh(y,x){var q=g.createShader(y);g.shaderSource(q,x);g.compileShader(q);return q}
+var P=g.createProgram();g.attachShader(P,sh(g.VERTEX_SHADER,V));g.attachShader(P,sh(g.FRAGMENT_SHADER,F));
+g.linkProgram(P);if(!g.getProgramParameter(P,g.LINK_STATUS))return;
+g.useProgram(P);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());
+g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);
+var L=g.getAttribLocation(P,'p');g.enableVertexAttribArray(L);g.vertexAttribPointer(L,2,g.FLOAT,false,0,0);
+var U={};['r','t','s','k','lt'].forEach(function(n){U[n]=g.getUniformLocation(P,n)});
+var still=matchMedia('(prefers-reduced-motion:reduce)'),light=matchMedia('(prefers-color-scheme:light)'),last=0,id=0;
+function draw(){var s=Math.min(devicePixelRatio||1,1.5),w=Math.round(innerWidth*s),h=Math.round(innerHeight*s),
+th=root.getAttribute('data-theme')||(light.matches?'light':'dark');
+if(c.width!==w||c.height!==h){c.width=w;c.height=h}g.viewport(0,0,w,h);
+g.uniform2f(U.r,w,h);g.uniform1f(U.s,s);g.uniform1f(U.k,SILK_K);
+g.uniform1f(U.t,still.matches?90:(Date.now()/1000)%600);
+g.uniform1f(U.lt,th==='light'?1:0);g.drawArrays(g.TRIANGLES,0,3)}
+function loop(n){id=0;if(n-last>32){last=n;draw()}go()}
+function go(){if(!id&&!document.hidden&&!still.matches)id=requestAnimationFrame(loop)}
+function re(){draw();go()}
+addEventListener('resize',re);document.addEventListener('visibilitychange',go);
+still.addEventListener('change',re);light.addEventListener('change',re);
+new MutationObserver(re).observe(root,{attributes:true,attributeFilter:['data-theme']});re();
+})();</script>""".replace("SILK_K", "%g" % SILK_STRENGTH)
 
 JS = r"""
 (function(){
@@ -359,7 +411,7 @@ def page(title: str, active: str, body: str, *, base: str = "", status: str = ""
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">%(refresh)s
 <title>%(title)s</title><style>%(css)s</style><script>%(js)s</script></head>
-<body><div class="shell">
+<body>%(silk)s<div class="shell">
 <nav class="side"><span class="logo" role="img" aria-label="RH Agent" style="--logo:url(%(logo)s)"></span>
 <span class="grow"></span><div class="navs">%(nav)s</div><span class="grow"></span>
 <button id="theme" title="Toggle light and dark" aria-label="Toggle light and dark">%(theme_icon)s</button></nav>
@@ -367,6 +419,6 @@ def page(title: str, active: str, body: str, *, base: str = "", status: str = ""
 %(body)s
 </main></div></body></html>
 """ % {"refresh": '\n<meta http-equiv="refresh" content="300">' if refresh else "",
-       "title": _e(title), "css": CSS, "js": JS, "nav": nav, "crumb": crumb_html,
+       "title": _e(title), "css": CSS, "js": JS, "silk": SILK, "nav": nav, "crumb": crumb_html,
        "status": status or STATUS, "body": body, "logo": LOGO_MASK,
        "theme_icon": THEME_ICON}

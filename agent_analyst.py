@@ -296,6 +296,14 @@ exist, note in a sentence what they show in aggregate: how many names had a usab
 annualized return at the bid, and how many slots the collateral needs. A line with a note \
 and no premium had no usable contract; say why if it is the common case.
 - paper_spreads (since 2026-12-15) is a pretend ledger of put credit spreads opened on usable put lines and closed by fixed rules; nothing is placed. Report it briefly when something opened or closed: open count and money at risk, closed count, wins, total and worst result. Do not draw conclusions from fewer than about 20 closed spreads; say how many there are.
+- earnings_calendar (since 2026-12-24, report-only) lists Robinhood's report dates for the \
+plan's names from 7 days back to about 3 weeks ahead: date, timing (am or pm), confirmed \
+(false means the date is tentative), eps_estimate, eps_actual once out, and finviz_date. No \
+rule reads it; the planner still uses Finviz's date. Mention reports due in the next few \
+days, results that missed or beat clearly, and a date that differs from Finviz's when it \
+could matter to a pending buy. Its EPS is usually adjusted, so do not compare it with \
+Finviz's trailing figures. A name not listed has no report in the window or is not covered; \
+that says nothing either way, so do not ask about it.
 - gap_breakdown (since 2026-12-23, report-only) splits the book's return since the first \
 saved plan by sector, by country and by name, with each part's share of the gap to SPY and to \
 IWN ("vs" is what it made beyond the same dollars in the benchmark); idle cash, dividends and \

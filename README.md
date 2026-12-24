@@ -34,6 +34,7 @@ one runs:
 | reconcile | `portfolio_reconcile.py` | Refetches and updates `state_value.json` (cost basis, exits) |
 | news, filings, insider | `agent_news.py`, `agent_filings.py`, `agent_insider.py` | Report-only flags; they never block a trade |
 | options | `agent_options.py` | Report-only: for each new buy, the cash-secured put about 35 days out at or below the buy price (bid, open interest, premium, collateral in slots), plus a paper ledger of put credit spreads (`~/stock_agent_runs/paper_spreads.json`) opened on usable lines and closed by fixed rules. Read-only tools; places nothing |
+| earnings | `agent_earnings.py` | Report-only: Robinhood's earnings dates for the plan's names, a week back to about three weeks ahead, beside Finviz's; shown in the dashboard's Coming up card and the analyst's brief. No rule reads it |
 | analyst | `agent_analyst.py` | Claude, run with **no tools**, reads the day's brief and writes a briefing with questions for the owner |
 | lab | `agent_replay.py` | Runs any backtest replays waiting in the lab queue (read-only) |
 | report, notify | `agent_web.py`, `agent_notify.py` | Builds the web pages and sends a Telegram summary |

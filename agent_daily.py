@@ -310,6 +310,8 @@ def main(argv=None) -> int:
                           # Report-only: the put each new buy could be sold as instead.
                           Step("options", [py, "agent_options.py", "--plan", plan_path,
                                            "--runs-dir", a.runs_dir]),
+                          # Report-only: Robinhood's earnings dates beside Finviz's.
+                          Step("earnings", [py, "agent_earnings.py", "--plan", plan_path]),
                           Step("analyst", analyst),
                           # Replays the analyst queued (Fridays) or the lab page left
                           # waiting; read-only, seconds each, results in the next briefing.

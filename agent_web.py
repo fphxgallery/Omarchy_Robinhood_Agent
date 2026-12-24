@@ -748,6 +748,7 @@ def holdings_table(book: list, buys: list, tags: dict = None, news: dict = None,
 ESTIMATE_NEAR_PCT = 7.0          # an estimate fall this large is shown as nearing the flag
 NEAR_EXIT_PCT = 5.0              # a price this close under its exit is shown as nearing it
 REPORT_AHEAD_DAYS = 7
+REPORTED_BACK_DAYS = 4          # a result just out stays in Coming up this long
 
 
 def _report_when(dte, raw, base: str = None) -> str:
@@ -843,7 +844,29 @@ def stale_deals(plan: dict) -> list:
         return []
 
 
-def coming_up(plan: dict, alerts: list = None, stale: list = None, flags: dict = None) -> list:
+def earnings_lines(plan: dict, rows: list) -> list:
+    """[(days, html)] from Robinhood's calendar (agent_earnings), report-only: reports just
+    out, and upcoming ones whose date the Finviz line does not already give."""
+    base, out = plan.get("generated_for"), []
+    for r in rows or []:
+        dte, t = r["days_to_report"], _e(r["ticker"])
+        act, est = r.get("eps_actual"), r.get("eps_estimate")
+        if act is not None:
+            if -REPORTED_BACK_DAYS <= dte <= 0:
+                out.append((dte, "<b>%s</b> reported %s: EPS %.2f%s (Robinhood)" % (
+                    t, _e(_report_when(dte, None, base)), act,
+                    " vs %.2f expected" % est if est is not None else "")))
+        elif 0 <= dte <= REPORT_AHEAD_DAYS and r.get("finviz_date") != r["date"]:
+            part = {"am": "/b", "pm": "/a"}.get(r.get("timing"))
+            out.append((dte, "<b>%s</b> reports %s per Robinhood%s; Finviz has %s" % (
+                t, _e(_report_when(dte, part, base)),
+                "" if r.get("confirmed") else " (tentative)",
+                _e(r.get("finviz_date") or "no date"))))
+    return out
+
+
+def coming_up(plan: dict, alerts: list = None, stale: list = None, flags: dict = None,
+              earnings: list = None) -> list:
     """[(class, html)] -- what the next few runs may act on, most pressing first."""
     first, reports, rest = [], [], []
     base = plan.get("generated_for")
@@ -897,6 +920,7 @@ def coming_up(plan: dict, alerts: list = None, stale: list = None, flags: dict =
             reports.append((dte, "<b>%s</b> (buy pending) reports %s"
                             % (_e(o["ticker"]), _e(_report_when(dte, o.get("earnings_date"),
                                                                  base)))))
+    reports += earnings_lines(plan, earnings)
     for n in plan.get("notes") or []:
         m = _WAITS_NEW.match(n)
         if m:
@@ -1083,7 +1107,8 @@ def _status_line(runs: list, next_run: str, live: bool) -> str:
 def render(plan: dict, history: list, runs: list, *, next_run: str = "",
            live: bool = False, failed: bool = False, now: str = "",
            trades: list = None, tags: dict = None, news: dict = None,
-           analyst: dict = None, alerts: list = None, flags: dict = None) -> str:
+           analyst: dict = None, alerts: list = None, flags: dict = None,
+           earnings: list = None) -> str:
     import agent_trades
     import web_theme
     book = plan.get("positions") or []
@@ -1133,7 +1158,7 @@ def render(plan: dict, history: list, runs: list, *, next_run: str = "",
                                                  filed={t for t, _ in alerts or []},
                                                  base=plan.get("generated_for")),
                           BOOK_KEY,
-                          coming_up_card(coming_up(plan, alerts, stale_deals(plan), flags)), analyst_card(analyst))
+                          coming_up_card(coming_up(plan, alerts, stale_deals(plan), flags, earnings)), analyst_card(analyst))
             + '<footer>Generated %s · refreshes every 5 minutes</footer>' % _e(now))
     return web_theme.page("RH Agent", "dashboard", body,
                           crumb="Dashboard", context=_long_date(plan.get("generated_for")),
@@ -1913,6 +1938,7 @@ def main(argv=None) -> int:
         except Exception as e:              # noqa: BLE001 -- the page matters more
             print("web: trade log skipped: %s" % e, file=sys.stderr)
         import web_theme
+        import agent_earnings
         web_theme.STATUS = _status_line(recent_runs(a.runs_dir), nxt, a.live)
         page = render(plan, history, recent_runs(a.runs_dir), next_run=nxt, live=a.live,
                       failed=a.failed, now=_now_et(), trades=trades,
@@ -1922,7 +1948,9 @@ def main(argv=None) -> int:
                                                  "analyst_%s.json"
                                                  % (plan.get("generated_for") or ""))),
                       alerts=deal_alerts(plan, a.snapshot_dir),
-                      flags=red_flags(plan, a.snapshot_dir))
+                      flags=red_flags(plan, a.snapshot_dir),
+                      earnings=agent_earnings.load(a.runs_dir,
+                                                   plan.get("generated_for") or ""))
         path = write_page(page, os.path.join(a.runs_dir, "web"))
         _save_gap(a.runs_dir, _gap(a.runs_dir, a.snapshot_dir, history))
         web = os.path.join(a.runs_dir, "web")

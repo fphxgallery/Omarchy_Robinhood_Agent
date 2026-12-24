@@ -20,6 +20,7 @@ import json
 import os
 import sys
 
+import agent_earnings
 import agent_value as av
 import universe_screen as us
 import universe_source as src
@@ -164,7 +165,7 @@ def rules() -> dict:
         "report_only_data": "insider tags and news flags are shown but used by no rule; "
                             "backtests on 2026-10-06/07 found no edge in either",
         "cadence": "one run per weekday at 17:30 ET: capture, fetch, decide, execute, news, "
-                   "SEC deal filings, put lines, analyst, report, notify",
+                   "SEC deal filings, put lines, earnings calendar, analyst, report, notify",
         "deal_filings": "report-only: SEC tender/merger/going-private forms for the book's "
                         "names, each with what its text says (expiry, price, tendered, "
                         "extension, matched by pattern) and a recent excerpt; the owner "
@@ -179,6 +180,10 @@ def rules() -> dict:
                      "below the buy price -- bid, ask, open interest, premium at the bid, "
                      "and collateral (strike x 100) in slots; no rule reads them and the "
                      "lab has no option prices to test them",
+        "earnings_calendar": "report-only since 2026-12-24: Robinhood's report dates for the "
+                             "plan's names, 7 days back to about 3 weeks ahead, with the "
+                             "estimate, the actual EPS once out, and Finviz's date; no rule "
+                             "reads it",
         "gap_breakdown": "report-only since 2026-12-23: the book's return since the first "
                          "saved plan split by sector, country and name, each part's share of "
                          "the gap to SPY and IWN, plus idle cash, dividends and price timing; "
@@ -652,6 +657,7 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                      .get("puts") or [],
         "paper_spreads": (_read(os.path.join(runs_dir, day, "options_%s.json" % day)) or {})
                          .get("paper_spreads"),
+        "earnings_calendar": agent_earnings.load(runs_dir, day),
         "gap_breakdown": _gap(runs_dir, snapshot_dir, history),
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],

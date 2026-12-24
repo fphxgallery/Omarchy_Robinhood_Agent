@@ -137,11 +137,11 @@ class TestRetestChoices(unittest.TestCase):
 
     def test_estimate_gate_is_patched_into_the_new_buy_loop_only(self):
         av = ar.build_planner({}, {"new_buys": "estimate_gate"}, tag="t5")
-        self.assertTrue(callable(av._lab_estimate_cut))
+        self.assertTrue(callable(av._lab_new_gate))
         base = {"price": 10.0, "forward_pe": 5.0}             # implied forward EPS 2.0
-        self.assertTrue(av._lab_estimate_cut({"price": 10.0, "forward_pe": 6.0}, base))
-        self.assertFalse(av._lab_estimate_cut({"price": 10.0, "forward_pe": 5.2}, base))
-        self.assertFalse(hasattr(agent_value, "_lab_estimate_cut"))
+        self.assertTrue(av._lab_new_gate({"price": 10.0, "forward_pe": 6.0}, base))
+        self.assertFalse(av._lab_new_gate({"price": 10.0, "forward_pe": 5.2}, base))
+        self.assertFalse(hasattr(agent_value, "_lab_new_gate"))
 
     def test_reit_track_values_screens_and_caps_reits(self):
         av = ar.build_planner({}, {"reits": "track14"}, tag="t6")
@@ -175,6 +175,44 @@ class TestRetestChoices(unittest.TestCase):
         for f in ({"reits": "track14"}, {"new_buys": "estimate_gate"}):
             self.assertIn("2027-01-15", ar.blocked_by({"formulas": f}, decisions, "2026-12-18"))
             self.assertEqual(ar.blocked_by({"formulas": f}, decisions, "2027-01-15"), "")
+
+
+class TestGapChoices(unittest.TestCase):
+    """2026-12-23: the trend and quality checks on new positions, lab choices only."""
+    GOOD = {"roa_pct": 8.0, "eps_this_y_pct": 5.0, "curr_ratio": 2.0, "lt_debt_eq": 0.2,
+            "oper_margin_pct": 15.0, "sma200_pct": -5.0, "price": 10.0}
+
+    def test_quality_score_counts_passes_and_missing_numbers_pass(self):
+        self.assertEqual(ar.quality_score(self.GOOD), 5)
+        self.assertEqual(ar.quality_score(dict(self.GOOD, roa_pct=2.0, lt_debt_eq=1.0)), 3)
+        self.assertEqual(ar.quality_score({"roa_pct": 1.0}), 4)
+
+    def test_trend_gate_skips_names_far_under_their_200_day_average(self):
+        av = ar.build_planner({}, {"trend": "sma200_20"}, tag="t8")
+        self.assertFalse(av._lab_new_gate(self.GOOD, None))
+        self.assertFalse(av._lab_new_gate(dict(self.GOOD, sma200_pct=-15.0), None))
+        self.assertTrue(av._lab_new_gate(dict(self.GOOD, sma200_pct=-25.0), None))
+        self.assertFalse(av._lab_new_gate(dict(self.GOOD, sma200_pct=None), None))
+        av10 = ar.build_planner({}, {"trend": "sma200_10"}, tag="t9")
+        self.assertTrue(av10._lab_new_gate(dict(self.GOOD, sma200_pct=-15.0), None))
+
+    def test_quality_gate_and_both_together(self):
+        av = ar.build_planner({}, {"quality": "q4"}, tag="t10")
+        self.assertFalse(av._lab_new_gate(dict(self.GOOD, roa_pct=2.0), None))
+        self.assertTrue(av._lab_new_gate(dict(self.GOOD, roa_pct=2.0, curr_ratio=1.0), None))
+        both = ar.build_planner({}, {"quality": "q3", "trend": "sma200_10"}, tag="t11")
+        self.assertTrue(both._lab_new_gate(dict(self.GOOD, sma200_pct=-12.0), None))
+        self.assertFalse(both._lab_new_gate(dict(self.GOOD, roa_pct=2.0, curr_ratio=1.0), None))
+        self.assertFalse(hasattr(agent_value, "_lab_new_gate"))
+
+    def test_live_planner_has_no_gate_and_choices_validate(self):
+        self.assertFalse(hasattr(ar.build_planner({}, {}, tag="t12"), "_lab_new_gate"))
+        clean, errors = ar.validate({"formulas": {"trend": "sma200_10", "quality": "q4"}},
+                                    DATES, {})
+        self.assertEqual(errors, [])
+        text = ar.describe(clean, {})
+        self.assertIn("200-day average", text)
+        self.assertIn("quality checks", text)
 
 
 class TestValidate(unittest.TestCase):

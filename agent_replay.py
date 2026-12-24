@@ -89,10 +89,38 @@ FORMULAS.update({
         "track16": "REIT track: own gates and rank, fair value at 16x EV/EBITDA, at most 2",
     },
 })
+FORMULAS.update({
+    # 2026-12-23: two ideas for the gap to SPY. Both only stop new positions; holdings, top-ups
+    # and exits run as live. "trend" skips a name trading too far under its 200-day average
+    # (Finviz sma200_pct): cheap names that keep falling are how value books lose. "quality"
+    # is a Piotroski-style score from today's numbers -- the real F-score compares this year's
+    # statements with last year's, which the snapshots do not carry -- one point each for
+    # ROA >= 5%, EPS growing this year, current ratio >= 1.5, long-term debt/equity <= 0.5 and
+    # operating margin >= 10%; a missing number counts as a pass (banks report no current
+    # ratio), and a name below the bar is skipped.
+    "trend": {
+        "none": "no trend check (live)",
+        "sma200_10": "skip new names more than 10% under their 200-day average",
+        "sma200_20": "skip new names more than 20% under their 200-day average",
+    },
+    "quality": {
+        "none": "no quality score (live)",
+        "q4": "skip new names scoring under 4 of 5 quality checks",
+        "q3": "skip new names scoring under 3 of 5 quality checks",
+    },
+})
 LIVE_FORMULAS = {"fair_value": "min_eps_pe", "ranking": "mf_trend", "new_buys": "live",
-                 "reits": "none"}
+                 "reits": "none", "trend": "none", "quality": "none"}
 FORMULA_LABELS = {"fair_value": "Fair value", "ranking": "Ranking", "new_buys": "New buys",
-                  "reits": "REITs"}
+                  "reits": "REITs", "trend": "Trend", "quality": "Quality"}
+QUALITY_CHECKS = (("roa_pct", lambda v: v >= 5), ("eps_this_y_pct", lambda v: v > 0),
+                  ("curr_ratio", lambda v: v >= 1.5), ("lt_debt_eq", lambda v: v <= 0.5),
+                  ("oper_margin_pct", lambda v: v >= 10))
+
+
+def quality_score(row: dict) -> int:
+    """0-5: the quality checks a row passes; a missing number counts as a pass."""
+    return sum(1 for f, ok in QUALITY_CHECKS if row.get(f) is None or ok(row[f]))
 # Choices that read ev_ebitda, which the snapshots carry only from EV_EBITDA_FROM.
 NEEDS_EV_EBITDA = {("ranking", "ev_ebitda_trend"), ("reits", "track14"), ("reits", "track16")}
 
@@ -110,6 +138,10 @@ DECISION_MATCH = {
     "new_buys:estimate_gate": ("estimate-cut flag also blocks new positions",),
     "reits:track14": ("REIT track",),
     "reits:track16": ("REIT track",),
+    "trend:sma200_10": ("200-day",),
+    "trend:sma200_20": ("200-day",),
+    "quality:q4": ("quality score",),
+    "quality:q3": ("quality score",),
 }
 
 
@@ -164,21 +196,32 @@ def build_planner(settings: dict = None, formulas: dict = None, tag: str = "x"):
     av_path = os.path.join(REPO, "agent_value.py")
     with open(av_path) as fh:
         av_src = fh.read()
-    if formulas["new_buys"] == "estimate_gate":
+    new_gate = (formulas["new_buys"] == "estimate_gate" or formulas["trend"] != "none"
+                or formulas["quality"] != "none")
+    if new_gate:
         old = "or broken_gates(r) or not sec or not ind"
         assert av_src.count(old) == 1, "agent_value new-buy gates changed; update the patch"
-        av_src = av_src.replace(old, "or broken_gates(r) or _lab_estimate_cut(r, month_ago_by_"
+        av_src = av_src.replace(old, "or broken_gates(r) or _lab_new_gate(r, month_ago_by_"
                                      "ticker.get(t)) or not sec or not ind")
     if formulas["reits"] != "none":
         assert av_src.count(REIT_OLD_CAP) == 1, "agent_value sector cap changed; update the patch"
         av_src = av_src.replace(REIT_OLD_CAP, REIT_NEW_CAP)
     av = _fresh("lab_av_" + tag, av_path, av_src)
     av.us = us
-    if formulas["new_buys"] == "estimate_gate":
-        def _lab_estimate_cut(row, base):
-            c = av.estimate_change_pct(row, base)
-            return c is not None and c <= -av.ESTIMATE_CUT_PCT
-        av._lab_estimate_cut = _lab_estimate_cut
+    if new_gate:
+        sma_floor = {"sma200_10": -10.0, "sma200_20": -20.0}.get(formulas["trend"])
+        min_quality = {"q4": 4, "q3": 3}.get(formulas["quality"])
+
+        def _lab_new_gate(row, base):
+            if formulas["new_buys"] == "estimate_gate":
+                c = av.estimate_change_pct(row, base)
+                if c is not None and c <= -av.ESTIMATE_CUT_PCT:
+                    return True
+            sma = row.get("sma200_pct")
+            if sma_floor is not None and sma is not None and sma < sma_floor:
+                return True
+            return min_quality is not None and quality_score(row) < min_quality
+        av._lab_new_gate = _lab_new_gate
     if formulas["reits"] != "none":
         _reit_track(us, av, float(formulas["reits"][5:]))
     for name, value in settings.items():

@@ -179,12 +179,25 @@ def rules() -> dict:
                      "below the buy price -- bid, ask, open interest, premium at the bid, "
                      "and collateral (strike x 100) in slots; no rule reads them and the "
                      "lab has no option prices to test them",
+        "gap_breakdown": "report-only since 2026-12-23: the book's return since the first "
+                         "saved plan split by sector, country and name, each part's share of "
+                         "the gap to SPY and IWN, plus idle cash, dividends and price timing; "
+                         "no rule reads it",
         "paper_spreads": "pretend put credit spreads (that put sold, the next strike down "
                          "bought) opened at the mids on each usable line, marked daily from "
                          "live quotes, closed at half the credit kept, a loss of twice the "
                          "credit, or 7 days to expiry; total risk capped at the cash above "
                          "the cash target; nothing is ever placed",
     }
+
+
+def _gap(runs_dir: str, snapshot_dir: str, history: list) -> dict:
+    """agent_gap's compact breakdown, or {}; never stops the briefing."""
+    try:
+        import agent_gap
+        return agent_gap.brief(agent_gap.compute(runs_dir, snapshot_dir, history))
+    except Exception:                       # noqa: BLE001 -- a report, not a decision
+        return {}
 
 
 def _snapshots(snapshot_dir: str, asof: str) -> tuple:
@@ -639,6 +652,7 @@ def build(plan_path: str, runs_dir: str, snapshot_dir: str, state_path: str,
                      .get("puts") or [],
         "paper_spreads": (_read(os.path.join(runs_dir, day, "options_%s.json" % day)) or {})
                          .get("paper_spreads"),
+        "gap_breakdown": _gap(runs_dir, snapshot_dir, history),
         "runs": aw.recent_runs(runs_dir, 10 if weekly else 5),
         "rule_decisions": _read(os.path.join(runs_dir, "rule_decisions.json")) or [],
         "lab": lab(runs_dir, day),

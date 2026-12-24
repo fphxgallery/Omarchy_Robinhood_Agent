@@ -1826,6 +1826,27 @@ def _latest_plan(runs_dir: str):
     return None, None
 
 
+def _gap(runs_dir: str, snapshot_dir: str, history: list) -> dict:
+    """agent_gap's breakdown, or {} -- a bad plan file must not stop the page."""
+    try:
+        import agent_gap
+        return agent_gap.compute(runs_dir, snapshot_dir, history)
+    except Exception as e:                  # noqa: BLE001 -- the page matters more
+        print("web: gap breakdown skipped: %s" % e, file=sys.stderr)
+        return {}
+
+
+def _save_gap(runs_dir: str, gap: dict) -> None:
+    """gap.json for the Lab page, which reads it instead of rebuilding it on each view."""
+    try:
+        path = os.path.join(runs_dir, "gap.json")
+        with open(path + ".tmp", "w") as fh:
+            json.dump(gap or {}, fh)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print("web: gap.json not written: %s" % e, file=sys.stderr)
+
+
 def _read(path):
     """JSON from an optional input, or None. A missing benchmark file must not stop the page."""
     if not path or not os.path.exists(path):
@@ -1900,6 +1921,7 @@ def main(argv=None) -> int:
                       alerts=deal_alerts(plan, a.snapshot_dir),
                       flags=red_flags(plan, a.snapshot_dir))
         path = write_page(page, os.path.join(a.runs_dir, "web"))
+        _save_gap(a.runs_dir, _gap(a.runs_dir, a.snapshot_dir, history))
         web = os.path.join(a.runs_dir, "web")
         tags = insider_tags(plan, a.snapshot_dir)
         news = news_by_ticker(plan, a.snapshot_dir)

@@ -17,10 +17,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agent_gap  # noqa: E402
 import agent_replay as ar  # noqa: E402
 import web_theme  # noqa: E402
 
 DECISIONS = "rule_decisions.json"
+GAP_FILE = "gap.json"
 LOG_ROWS = 60
 
 CSS = """
@@ -249,10 +251,14 @@ def render(lab_dir: str, result_id: str = None, errors: list = None) -> str:
         done = [e for e in log if e.get("status") in ("done", "failed")]
         if done:
             res = _read(os.path.join(lab_dir, "results", done[-1]["id"] + ".json"))
-    decisions = _read(os.path.join(os.path.dirname(lab_dir.rstrip("/")), DECISIONS)) or []
+    runs_dir = os.path.dirname(lab_dir.rstrip("/"))
+    decisions = _read(os.path.join(runs_dir, DECISIONS)) or []
+    # Where the gap to SPY and IWN came from: written by the daily run's report step
+    # (agent_web), read here so the page does not rebuild it on every view.
+    gap = agent_gap.card_html(_read(os.path.join(runs_dir, GAP_FILE)) or {})
     body = ('<style>%s</style><div class="lab"><div class="grid-main"><div class="stack">%s'
-            '</div><div class="stack">%s</div></div>%s%s</div>'
-            % (CSS, form_card(live, dates, errors or []), result_card(res),
+            '</div><div class="stack">%s</div></div>%s%s%s</div>'
+            % (CSS, form_card(live, dates, errors or []), result_card(res), gap,
                log_card(log, waiting), decisions_card(decisions)))
     if waiting:
         body += '<script>setTimeout(function(){location.reload();},5000);</script>'

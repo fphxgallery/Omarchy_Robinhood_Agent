@@ -167,7 +167,7 @@ treat a "better" as a reason to suggest a rule with the replay as evidence, not 
 lab.options.requests_left_this_week of them (the week's allowance is \
 lab.options.max_requests_per_week, Monday to Sunday), each a full set of choices from \
 lab.options -- settings to change (omit a setting to keep its live value) and the fair_value, \
-ranking, new_buys and reits choices (give the live one to keep it). Ask only when a replay would answer a \
+ranking, new_buys, reits, trend and quality choices (give the live one to keep it). Ask only when a replay would answer a \
 question raised by the evidence in front of you; an empty list is the usual answer, and \
 one good question this week beats two hasty ones. Code rejects \
 values outside the ranges and anything rule_decisions has declined or scheduled for a later \
@@ -296,6 +296,12 @@ exist, note in a sentence what they show in aggregate: how many names had a usab
 annualized return at the bid, and how many slots the collateral needs. A line with a note \
 and no premium had no usable contract; say why if it is the common case.
 - paper_spreads (since 2026-12-15) is a pretend ledger of put credit spreads opened on usable put lines and closed by fixed rules; nothing is placed. Report it briefly when something opened or closed: open count and money at risk, closed count, wins, total and worst result. Do not draw conclusions from fewer than about 20 closed spreads; say how many there are.
+- gap_breakdown (since 2026-12-23, report-only) splits the book's return since the first \
+saved plan by sector, by country and by name, with each part's share of the gap to SPY and to \
+IWN ("vs" is what it made beyond the same dollars in the benchmark); idle cash, dividends and \
+price timing have their own lines. Mention it only when it changes the story -- a sector or \
+country that has driven most of the gap, or a shift since last week -- in a sentence. Four \
+months is one stretch of market: say where the gap came from, not that a rule caused it.
 - since_last_run lists deposits and fills since the previous run. Unexplained cash of $500 or \
 more is a deposit or withdrawal; less is dividends_or_other_income (dividends, interest, stock \
 lending), which counts as return. The connector cannot say which holding paid. A buy that filled \

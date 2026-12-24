@@ -37,6 +37,7 @@ one runs:
 | analyst | `agent_analyst.py` | Claude, run with **no tools**, reads the day's brief and writes a briefing with questions for the owner |
 | lab | `agent_replay.py` | Runs any backtest replays waiting in the lab queue (read-only) |
 | report, notify | `agent_web.py`, `agent_notify.py` | Builds the web pages and sends a Telegram summary |
+| gap | `agent_gap.py` | Report-only: splits the book's return since the first saved plan by sector, country and name, with each part's share of the gap to SPY and IWN; written to `~/stock_agent_runs/gap.json` by the report step and shown on the Lab page |
 
 Robinhood is reached through the Claude Code CLI's Robinhood connector (`claude -p`). Each
 run's payloads, plan, results and log are kept in `~/stock_agent_runs/<date>/`.
@@ -44,7 +45,8 @@ run's payloads, plan, results and log are kept in `~/stock_agent_runs/<date>/`.
 **Backtest lab.** The web report's Lab page (`agent_lab.py`, served by `web_serve.py`)
 replays the live planner over every saved snapshot with other settings or formulas (target
 P/E, margin, slots, per-sector cap, estimate cut, trim, cash, rank limit; Graham fair value;
-Magic Formula with or without sector trend, or EBITDA/EV). Each replay runs next to the live
+Magic Formula with or without sector trend, or EBITDA/EV; the estimate-cut block and REIT
+track on new buys; a 200-day-average trend check and a 5-point quality score on new names). Each replay runs next to the live
 settings over the same dates and is logged, winners and losers, in
 `~/stock_agent_runs/lab/`. A difference of 1 point or less is reported as noise. Any day's
 note may ask for replays, up to 2 a week (Monday to Sunday); requests for anything the owner

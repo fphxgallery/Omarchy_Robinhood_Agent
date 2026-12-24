@@ -324,7 +324,7 @@ JS = r"""
       for(var v=Math.ceil(lo/step)*step;v<=hi;v+=step){var z=Math.abs(v)<1e-9,yy=y(v).toFixed(1);
         g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="'+(z?css('--mid'):ln)+'"'+
            (z?'':' stroke-dasharray="2 4"')+'/>'+
-           '<text x="'+(L-6)+'" y="'+(+yy+4)+'" font-size="11" fill="'+dim+'" text-anchor="end">'+
+           '<text x="0" y="'+(+yy+4)+'" font-size="11" fill="'+dim+'">'+
            (z?'0%':(v>0?'+':'−')+(+Math.abs(v).toFixed(1))+'%')+'</text>';}
       // shaded: ahead of (green) or behind (red) the chosen benchmark
       var up=css('--up'),dn=css('--down'),M=S[vs];

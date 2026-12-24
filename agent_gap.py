@@ -87,6 +87,26 @@ def _values(plan: dict) -> dict:
             if b.get("ticker") and b.get("price") is not None}
 
 
+def _filled_values(plans: dict, days: list, fills: list) -> dict:
+    """{day: {ticker: value}}, with a held name's missing days filled in.
+
+    Two early plans lost a held name for a day (BBW had no price on 2026-10-19, VISN was
+    left out on 2026-11-06). Read as zero, that is a total loss and then a free purchase. So
+    a name that is missing and priced again later keeps its last value, moved by its fills;
+    one that never comes back, or was sold in between, is taken as gone.
+    """
+    out = {d: _values(plans[d]) for d in days}
+    for i, d in enumerate(days[1:], 1):
+        trades = _trades(fills, days[i - 1], d)
+        for t, last in out[days[i - 1]].items():
+            if t in out[d] or trades.get(t, (0.0, 0.0))[1]:
+                continue
+            back = next((x for x in days[i + 1:] if t in out[x]), None)
+            if back:
+                out[d][t] = last + trades.get(t, (0.0, 0.0))[0]
+    return out
+
+
 def breakdown(plans: dict, history: list, fills: list, countries: dict = None) -> dict:
     """The book's return since the first plan, split by name, plus each name's part of the
     gap to each benchmark. {} until two days have both a plan and benchmark closes."""
@@ -102,10 +122,11 @@ def breakdown(plans: dict, history: list, fills: list, countries: dict = None) -
             if b.get("ticker") and b.get("sector"):
                 sector[b["ticker"]] = b["sector"]
     rows, cash_vs, index, income = {}, {b: 0.0 for b in BENCHMARKS}, 1.0, 0.0
+    values = _filled_values(plans, days, fills)
     for d0, d1 in zip(days, days[1:]):
         h0, h1 = hist[d0], hist[d1]
         a0 = h0["account_value"]
-        v0, v1 = _values(plans[d0]), _values(plans[d1])
+        v0, v1 = values[d0], values[d1]
         trades = _trades(fills, d0, d1)
         rb = {b: h1["bench"][b] / h0["bench"][b] - 1.0 for b in BENCHMARKS}
         exposed = 0.0

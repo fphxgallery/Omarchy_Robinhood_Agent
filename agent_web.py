@@ -1837,11 +1837,14 @@ def _gap(runs_dir: str, snapshot_dir: str, history: list) -> dict:
 
 
 def _save_gap(runs_dir: str, gap: dict) -> None:
-    """gap.json for the Lab page, which reads it instead of rebuilding it on each view."""
+    """gap.json for the Lab page, which reads it instead of rebuilding it on each view. An
+    empty breakdown (it failed, or there is no data yet) leaves the last good one alone."""
+    if not gap:
+        return
     try:
         path = os.path.join(runs_dir, "gap.json")
         with open(path + ".tmp", "w") as fh:
-            json.dump(gap or {}, fh)
+            json.dump(gap, fh)
         os.replace(path + ".tmp", path)
     except OSError as e:
         print("web: gap.json not written: %s" % e, file=sys.stderr)

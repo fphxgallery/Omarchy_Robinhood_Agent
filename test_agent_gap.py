@@ -73,6 +73,28 @@ class TestBreakdown(unittest.TestCase):
         no_bench = [dict(h, bench={}) for h in self.history]
         self.assertEqual(ag.breakdown(self.plans, no_bench, []), {})
 
+    def test_a_held_name_missing_for_a_day_is_not_a_loss(self):
+        for hole in ([("A", 10, None)], []):          # no price that day, or left out
+            plans = {"2026-10-01": plan("2026-10-01", 1000.0, 500.0, [("A", 10, 50.0)]),
+                     "2026-10-02": plan("2026-10-02", 1000.0, 500.0, hole),
+                     "2026-10-03": plan("2026-10-03", 1050.0, 500.0, [("A", 10, 55.0)])}
+            history = [hist("2026-10-01", 1000.0, 100.0, 50.0),
+                       hist("2026-10-02", 1000.0, 110.0, 50.0),
+                       hist("2026-10-03", 1050.0, 110.0, 50.0)]
+            r = ag.breakdown(plans, history, [])
+            self.assertAlmostEqual(r["rows"][0]["pts"], 5.0)
+            self.assertAlmostEqual(r["rows"][0]["vs"]["SPY"], 0.0)   # owed 5 on day 2
+            self.assertAlmostEqual(r["other"]["pts"], 0.0)
+
+    def test_a_name_sold_then_rebought_is_not_carried(self):
+        self.plans["2026-10-04"] = plan("2026-10-04", 1020.0, 370.0,
+                                        [("A", 10, 53.0), ("B", 5, 24.0)])
+        self.history.append(hist("2026-10-04", 1020.0, 102.0, 51.0))
+        self.fills.append(fill("2026-10-04", "A", "buy", 10, 53.0, "o3"))
+        r = ag.breakdown(self.plans, self.history, self.fills)
+        self.assertAlmostEqual({x["ticker"]: x for x in r["rows"]}["B"]["pts"], 2.0, places=2)
+        self.assertNotIn("A", {x["ticker"] for x in r["rows"] if abs(x["pts"]) > 0.01})
+
     def test_group_and_brief(self):
         r = ag.breakdown(self.plans, self.history, self.fills)
         groups = ag.group(r, "sector")
@@ -103,6 +125,7 @@ class TestFilesAndCard(unittest.TestCase):
             self.assertIn("idle cash", html)
             self.assertEqual(ag.card_html({}), "")
             aw._save_gap(d, r)
+            aw._save_gap(d, {})                    # a failure keeps the last good one
             os.makedirs(os.path.join(d, "lab"))
             import agent_lab
             page = agent_lab.render(os.path.join(d, "lab"))

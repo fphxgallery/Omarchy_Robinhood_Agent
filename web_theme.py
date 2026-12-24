@@ -314,18 +314,23 @@ JS = r"""
       // drawn at the box's own pixel size so it fills the card's height without
       // stretching the labels
       var W=Math.max(box.clientWidth,320)||640,H=Math.max(box.clientHeight,180)||230,
-          L=40,R=8,T=10,B=26,all=[0].concat(S.book,S.spy,S.iwn);
+          L=0,R=8,T=10,B=26,all=[0].concat(S.book,S.spy,S.iwn);
       var lo=Math.min.apply(null,all),hi=Math.max.apply(null,all),pad=Math.max((hi-lo)*0.08,0.3);
       lo-=pad;hi+=pad;var m=dates.length;
       function x(i){return L+(W-L-R)*(m>1?i/(m-1):0.5)}
       function y(v){return T+(H-T-B)*(1-(v-lo)/(hi-lo))}
       var g='',ln=css('--line'),dim=css('--dim'),span=hi-lo;
-      var step=span<=1.6?0.5:span<=8?1:span<=16?2:span<=40?5:10;
-      for(var v=Math.ceil(lo/step)*step;v<=hi;v+=step){var z=Math.abs(v)<1e-9,yy=y(v).toFixed(1);
+      var step=span<=1.6?0.5:span<=8?1:span<=16?2:span<=40?5:10,ticks=[],wide=0;
+      for(var v=Math.ceil(lo/step)*step;v<=hi;v+=step){
+        var lab=Math.abs(v)<1e-9?'0%':(v>0?'+':'−')+(+Math.abs(v).toFixed(1))+'%';
+        ticks.push([v,lab]);wide=Math.max(wide,lab.length);}
+      // the plot starts just after the widest number (11px monospace, 6.65px a character)
+      L=Math.ceil(wide*6.65)+6;
+      ticks.forEach(function(k){var z=k[1]==='0%',yy=y(k[0]).toFixed(1);
         g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="'+(z?css('--mid'):ln)+'"'+
            (z?'':' stroke-dasharray="2 4"')+'/>'+
-           '<text x="0" y="'+(+yy+4)+'" font-size="11" fill="'+dim+'">'+
-           (z?'0%':(v>0?'+':'−')+(+Math.abs(v).toFixed(1))+'%')+'</text>';}
+           '<text x="'+(L-6)+'" y="'+(+yy+4)+'" font-size="11" fill="'+dim+'" text-anchor="end">'+
+           k[1]+'</text>';});
       // shaded: ahead of (green) or behind (red) the chosen benchmark
       var up=css('--up'),dn=css('--down'),M=S[vs];
       // a segment where the lines cross is split at the crossing, each part coloured alone
